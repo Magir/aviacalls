@@ -11,6 +11,14 @@ final class TranscriptionSettings: ObservableObject {
             onChange?()
         }
     }
+    /// Модель для режима «На Mac». По умолчанию Whisper: после обновления ничего не меняется и ничего не качается.
+    @Published var localModel: LocalModel {
+        didSet {
+            guard localModel != oldValue else { return }
+            defaults.set(localModel.rawValue, forKey: "localModel")
+            onChange?()
+        }
+    }
     @Published var model: String {
         didSet {
             guard model != oldValue else { return }
@@ -26,6 +34,7 @@ final class TranscriptionSettings: ObservableObject {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         mode = defaults.string(forKey: "transcriptionMode").flatMap(TranscriptionMode.init(rawValue:)) ?? .local
+        localModel = LocalModel(setting: defaults.string(forKey: "localModel"))
         model = defaults.string(forKey: "openRouterTranscriptionModel")
             .flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
             ?? OpenRouterTranscriber.defaultModel

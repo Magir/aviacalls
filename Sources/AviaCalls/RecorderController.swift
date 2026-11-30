@@ -37,7 +37,10 @@ final class RecorderController: ObservableObject {
     @Published private(set) var needsAccessibility = false {
         didSet { if needsAccessibility && !oldValue { notify("AviaCalls не видит Zoom", "Нет доступа «Универсальный доступ»: встречи не записываются. Открой меню AviaCalls → «Выдать доступ».", alarm: true) } }
     }
-    @Published private(set) var model: ModelState = WhisperModel.isInstalled ? .ready : .missing
+    @Published private(set) var models: [LocalModel: ModelState] =
+        Dictionary(uniqueKeysWithValues: LocalModel.allCases.map { ($0, $0.isInstalled ? .ready : .missing) })
+    /// Состояние выбранной модели: по нему меню и окно «Встречи» зовут её поставить.
+    var model: ModelState { models[transcription.localModel] ?? .missing }
     /// Растёт, когда на диске что-то поменялось: окно встреч по нему перечитывает список.
     @Published private(set) var libraryVersion = 0
     let postprocessing = PostprocessingController()
@@ -51,6 +54,7 @@ final class RecorderController: ObservableObject {
     private let zoomPolling = ZoomPolling()
     private let audio = AudioCapture()
     private let transcriber = Transcriber()
+    private let gigaam = GigaAMTranscriber()
     private let screens = ScreenGrabber()
     private var timer: Timer?
     private var store: MeetingStore?
@@ -73,23 +77,38 @@ final class RecorderController: ObservableObject {
         let dir: URL
         let mode: TranscriptionMode
         let model: String
+        let localModel: LocalModel
     }
     private var pendingTranscriptions: [TranscriptionJob] = []
     private var processingTask: Task<Void, Never>?
     private var settingsSubscriptions = Set<AnyCancellable>()
     private var lastTranscriptionMode: TranscriptionMode = .local
+    private var lastLocalModel: LocalModel = .whisper
     private var hadAPIKey = false
 
     init() {
         lastTranscriptionMode = transcription.mode
+        lastLocalModel = transcription.localModel
         transcription.onChange = { [weak self] in
             guard let self else { return }
             self.objectWillChange.send()
             if self.lastTranscriptionMode != self.transcription.mode {
                 self.lastTranscriptionMode = self.transcription.mode
                 self.cancelTranscriptions()
-                if self.transcription.mode == .openRouter { Task { await self.transcriber.unload() } }
+                if self.transcription.mode == .openRouter { Task { await self.transcriber.unload(); await self.gigaam.unload() } }
                 self.transcribePending()   // встречи, записанные в выбранном режиме, больше не ждут перезапуска
+            }
+            if self.lastLocalModel != self.transcription.localModel {
+                let previous = self.lastLocalModel
+                self.lastLocalModel = self.transcription.localModel
+                // Идущую расшифровку бросаем и после её остановки ставим встречи заново: модели внутри встречи не смешиваем.
+                let stopping = self.processingTask
+                self.cancelTranscriptions()
+                Task {
+                    await self.localTranscriber(previous).unload()
+                    await stopping?.value
+                    self.transcribePending()
+                }
             }
         }
         hadAPIKey = postprocessing.settings.hasAPIKey
@@ -166,34 +185,41 @@ final class RecorderController: ObservableObject {
         transcribe(dir)
     }
 
-    /// Ставит модель распознавания и после этого расшифровывает всё, что накопилось без неё.
-    func installModel() {
-        guard model == .missing || { if case .failed = model { return true } else { return false } }() else { return }
-        model = .downloading(0)
+    /// Ставит модель. Если она выбрана, после этого расшифровывает всё, что накопилось без неё.
+    func installModel(_ m: LocalModel) {
+        let state = models[m] ?? .missing
+        guard state == .missing || { if case .failed = state { return true } else { return false } }() else { return }
+        models[m] = .downloading(0)
         Task {
             do {
-                try await WhisperModel.install { [weak self] fraction in
-                    Task { @MainActor in self?.model = fraction < 1 ? .downloading(fraction) : .preparing }
+                try await m.install { [weak self] fraction in
+                    Task { @MainActor in
+                        // поздний прогресс не перетирает «Установлена» или ошибку
+                        guard let self, case .downloading = self.models[m] ?? .missing else { return }
+                        self.models[m] = fraction < 1 ? .downloading(fraction) : .preparing
+                    }
                 }
-                model = .ready
-                transcribePending()
+                models[m] = .ready
+                if m == transcription.localModel { transcribePending() }
             } catch {
-                model = .failed(error.localizedDescription)
+                models[m] = .failed(error.localizedDescription)
             }
         }
     }
 
     /// Удаляет модель с диска. Пока идёт расшифровка, не трогаем: локальная читает файлы модели.
-    func removeModel() {
-        guard model == .ready, jobs == 0 else { return }
+    func removeModel(_ m: LocalModel) {
+        guard models[m] == .ready, jobs == 0 else { return }
         do {
-            try WhisperModel.remove()
-            model = .missing
-            Task { await transcriber.unload() }
+            try m.remove()
+            models[m] = .missing
+            Task { await localTranscriber(m).unload() }
         } catch {
             problem = "Модель не удалилась: \(error.localizedDescription)"
         }
     }
+
+    private func localTranscriber(_ m: LocalModel) -> any LocalTranscriber { m == .gigaam ? gigaam : transcriber }
 
     /// Облако автоматически получает только встречи, записанные при выбранном облачном режиме.
     func transcribePending() {
@@ -394,7 +420,8 @@ final class RecorderController: ObservableObject {
             return
         }
         inFlight.insert(key)
-        pendingTranscriptions.append(TranscriptionJob(dir: dir, mode: mode, model: transcription.effectiveModel))
+        pendingTranscriptions.append(TranscriptionJob(dir: dir, mode: mode, model: transcription.effectiveModel,
+                                                     localModel: transcription.localModel))
         jobs = inFlight.count
         if processingTask == nil { processingTask = Task { await drainTranscriptions() } }
     }
@@ -416,7 +443,7 @@ final class RecorderController: ObservableObject {
                                                                model: job.model, language: UserDefaults.standard.string(forKey: "whisperLanguage"))
                 }
                 try Task.checkCancellation()
-                try await Pipeline.process(dir: dir, transcriber: transcriber, configuration: configuration)
+                try await Pipeline.process(dir: dir, transcriber: localTranscriber(job.localModel), configuration: configuration)
                 notify("Расшифровка готова", dir.lastPathComponent)
                 // чужую проблему (например, «Микрофон перестал записываться» у идущей записи) не стираем
                 if failedFolder?.meetingKey == dir.meetingKey { failedFolder = nil; problem = nil }
