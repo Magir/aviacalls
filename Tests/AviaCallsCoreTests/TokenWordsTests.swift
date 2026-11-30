@@ -14,8 +14,15 @@ struct TokenWordsTests {
         #expect(TokenWords.words(tokens: ["▁", "Ю", "ра"], times: [0.1, 0.2, 0.3], end: 1).map(\.text) == ["Юра"])
     }
 
-    @Test func punctuationAfterSpaceSticksToPreviousWord() {
-        #expect(TokenWords.words(tokens: ["▁да", "▁,", "▁нет"], times: [0, 0.3, 0.5], end: 1).map(\.text) == ["да,", "нет"])
+    /// В словаре GigaAM v4 с пробелом начинаются только «—» и открывающая «"»: они не липнут к предыдущему слову.
+    @Test func dashStandsAlone() {
+        #expect(TokenWords.words(tokens: [" Москва", " —", " столица", "."], times: [0, 0.5, 0.6, 1.0], end: 2).map(\.text)
+                == ["Москва", "—", "столица."])
+    }
+
+    @Test func openingQuoteStartsWord() {
+        #expect(TokenWords.words(tokens: [" Он", " сказал", " \"", "при", "вет", "\"", "."], times: [0, 0.3, 0.6, 0.6, 0.7, 0.9, 0.9], end: 2).map(\.text)
+                == ["Он", "сказал", "\"привет\"."])
     }
 
     /// sherpa-onnx отдаёт начало слова пробелом, а не «▁»: так выглядел реальный вывод на example.wav.

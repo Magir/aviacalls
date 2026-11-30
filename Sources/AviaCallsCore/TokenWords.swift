@@ -8,8 +8,8 @@ public enum TokenWords {
         for (token, time) in zip(tokens, times) {
             let opens = token.hasPrefix("▁") || token.hasPrefix(" ")
             let text = opens ? String(token.dropFirst()) : token
-            let punctuation = !text.isEmpty && text.allSatisfy { $0.isPunctuation }
-            if pieces.isEmpty || (opens && !punctuation) {
+            // «—» и открывающая «"» в словаре тоже с пробелом: открывают своё слово, к предыдущему не липнут
+            if pieces.isEmpty || opens {
                 pieces.append((Double(time), text))
             } else {
                 pieces[pieces.count - 1].text += text
