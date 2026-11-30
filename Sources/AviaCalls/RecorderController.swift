@@ -85,30 +85,25 @@ final class RecorderController: ObservableObject {
     private var lastTranscriptionMode: TranscriptionMode = .local
     private var lastLocalModel: LocalModel = .whisper
     private var hadAPIKey = false
+    /// Расшифровку остановила смена настроек, а не сбой: тревога не нужна, встречу поставят заново.
+    private var quietCancel = false
 
     init() {
         lastTranscriptionMode = transcription.mode
         lastLocalModel = transcription.localModel
+        GigaAMModel.removeLeftovers()   // при запуске ничего не качается: хвост — от выхода посреди загрузки
         transcription.onChange = { [weak self] in
             guard let self else { return }
             self.objectWillChange.send()
             if self.lastTranscriptionMode != self.transcription.mode {
                 self.lastTranscriptionMode = self.transcription.mode
-                self.cancelTranscriptions()
-                if self.transcription.mode == .openRouter { Task { await self.transcriber.unload(); await self.gigaam.unload() } }
-                self.transcribePending()   // встречи, записанные в выбранном режиме, больше не ждут перезапуска
+                // встречи, записанные в выбранном режиме, больше не ждут перезапуска
+                self.restartQueue(unloading: self.transcription.mode == .openRouter ? [self.transcriber, self.gigaam] : [])
             }
             if self.lastLocalModel != self.transcription.localModel {
                 let previous = self.lastLocalModel
                 self.lastLocalModel = self.transcription.localModel
-                // Идущую расшифровку бросаем и после её остановки ставим встречи заново: модели внутри встречи не смешиваем.
-                let stopping = self.processingTask
-                self.cancelTranscriptions()
-                Task {
-                    await self.localTranscriber(previous).unload()
-                    await stopping?.value
-                    self.transcribePending()
-                }
+                self.restartQueue(unloading: [self.localTranscriber(previous)])   // модели внутри встречи не смешиваем
             }
         }
         hadAPIKey = postprocessing.settings.hasAPIKey
@@ -195,8 +190,11 @@ final class RecorderController: ObservableObject {
                 try await m.install { [weak self] fraction in
                     Task { @MainActor in
                         // поздний прогресс не перетирает «Установлена» или ошибку
-                        guard let self, case .downloading = self.models[m] ?? .missing else { return }
-                        self.models[m] = fraction < 1 ? .downloading(fraction) : .preparing
+                        guard let self, case .downloading(let shown) = self.models[m] ?? .missing else { return }
+                        // перерисовываем окна раз на процент, а не на каждый пришедший кусок файла
+                        let percent = (fraction * 100).rounded(.down) / 100
+                        if fraction < 1 && percent == shown { return }
+                        self.models[m] = fraction < 1 ? .downloading(percent) : .preparing
                     }
                 }
                 models[m] = .ready
@@ -449,6 +447,8 @@ final class RecorderController: ObservableObject {
                 if failedFolder?.meetingKey == dir.meetingKey { failedFolder = nil; problem = nil }
                 // с автоматической постобработкой выгрузка ждёт вычитанную версию (onFinished), иначе выгружаем сразу
                 if !postprocessing.enqueue(dir, automatic: true) { Pipeline.export(dir: dir) }
+            } catch _ where Task.isCancelled && quietCancel {
+                // после остановки restartQueue поставит встречу заново
             } catch {
                 failedFolder = dir
                 problem = Task.isCancelled ? "Расшифровка остановлена. Аудио и готовые части сохранены."
@@ -463,6 +463,20 @@ final class RecorderController: ObservableObject {
             jobs = inFlight.count
             libraryVersion += 1
             onProcessed()
+        }
+    }
+
+    /// Сменились режим или модель: идущую расшифровку бросаем без тревоги, после её остановки ставим встречи заново.
+    /// Сразу ставить нельзя: остановленная встреча ещё числится в inFlight и в очередь бы не попала.
+    private func restartQueue(unloading old: [any LocalTranscriber]) {
+        let stopping = processingTask
+        quietCancel = stopping != nil
+        cancelTranscriptions()
+        Task {
+            for transcriber in old { await transcriber.unload() }
+            await stopping?.value
+            quietCancel = false
+            transcribePending()
         }
     }
 

@@ -25,11 +25,19 @@ actor GigaAMTranscriber: LocalTranscriber {
         try Task.checkCancellation()
         guard GigaAMModel.isInstalled else { throw ModelMissing() }
         guard SilenceGate.loudestWindow(levels, seconds: 30) != nil else { return [] }
-        if recognizer == nil { recognizer = try SherpaRecognizer(folder: GigaAMModel.folder) }
-        let active = recognizer!   // удерживаем на время запуска: unload может освободить его между await
+        // одиночный щелчок громкий, но короче куска речи: модель на 250 МБ ради него не грузим
         let chunks = TranscriptionAudioChunk.owning(SilenceGate.speechChunks(levels, maxLength: Self.maxChunk))
+        guard !chunks.isEmpty else { return [] }
+        if recognizer == nil {
+            recognizer = try SherpaRecognizer(folder: GigaAMModel.folder)
+            NSLog("GigaAMTranscriber: модель загружена")
+        }
+        let active = recognizer!   // удерживаем на время запуска: unload может освободить его между await
         var words: [Word] = []
         for start in stride(from: 0, to: chunks.count, by: Self.batch) {
+            // Пачка распознаётся синхронно, секунды на CPU. Между пачками отдаём поток: так отмена и unload
+            // срабатывают не позже чем через одну пачку.
+            await Task.yield()
             try Task.checkCancellation()
             let group = Array(chunks[start..<min(start + Self.batch, chunks.count)])
             let clips = try group.map { chunk in

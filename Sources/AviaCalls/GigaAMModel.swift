@@ -16,6 +16,7 @@ enum GigaAMModel {
     static var folder: URL { WhisperModel.base.appendingPathComponent("models/gigaam-v4") }
     static func file(_ name: String) -> URL { folder.appendingPathComponent(name) }
     private static var marker: URL { folder.appendingPathComponent(".installed") }
+    private static var staging: URL { folder.deletingLastPathComponent().appendingPathComponent("gigaam-v4.partial") }
 
     /// Метка ставится, только когда все файлы скачаны и суммы сошлись.
     static var isInstalled: Bool { FileManager.default.fileExists(atPath: marker.path) }
@@ -24,16 +25,21 @@ enum GigaAMModel {
     /// `progress`: доля скачанных байт 0…1.
     static func install(progress: @escaping @Sendable (Double) -> Void) async throws {
         let fm = FileManager.default
-        let staging = folder.deletingLastPathComponent().appendingPathComponent("gigaam-v4.partial")
-        try? fm.removeItem(at: staging)   // хвост прошлой оборванной загрузки
+        removeLeftovers()   // хвост прошлой оборванной загрузки
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: staging) }
         let total = Double(files.reduce(0) { $0 + $1.size })
         var done: Int64 = 0
+        var percent = -1   // URLSession сообщает о каждом куске; наружу — только смену процента
         for file in files {
             let target = staging.appendingPathComponent(file.name)
             let before = done
-            try await FileDownload.run(URL(string: source + file.name)!, to: target) { progress(Double(before + $0) / total) }
+            try await FileDownload.run(URL(string: source + file.name)!, to: target) { bytes in
+                let now = Int(Double(before + bytes) / total * 100)
+                guard now != percent else { return }
+                percent = now
+                progress(Double(now) / 100)
+            }
             guard try sha256(target) == file.sha256 else { throw Corrupted(name: file.name) }
             done += file.size
         }
@@ -44,9 +50,13 @@ enum GigaAMModel {
     }
 
     static func remove() throws {
+        removeLeftovers()
         guard FileManager.default.fileExists(atPath: folder.path) else { return }
         try FileManager.default.removeItem(at: folder)
     }
+
+    /// Недокачанное после выхода посреди загрузки: до 250 МБ, которые иначе лежат до следующей установки.
+    static func removeLeftovers() { try? FileManager.default.removeItem(at: staging) }
 
     private static func sha256(_ url: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)

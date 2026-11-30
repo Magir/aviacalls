@@ -336,7 +336,7 @@ private struct ModelRow: View {
         case .preparing:
             HStack {
                 ProgressView().controlSize(.small)
-                Text("\(model.title): готовлю к работе")
+                Text(model == .whisper ? "\(model.title): готовлю к работе, это пара минут" : "\(model.title): готовлю к работе")
             }
         case .failed(let message):
             Text("\(model.title) не установилась: \(message)").foregroundStyle(.red).textSelection(.enabled)
