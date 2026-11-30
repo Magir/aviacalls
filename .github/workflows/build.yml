@@ -12,8 +12,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Newest Xcode   # зависимости требуют Swift 6.2+, у runner по умолчанию старее
         run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)" && swift --version
-      - name: Test
-        run: swift test
+      - name: Test   # make test сначала качает sherpa-onnx, без неё не соберётся приложение
+        run: make test
       - name: Signing certificate   # секретов нет в PR из форков — там сборка ad-hoc
         if: github.event_name == 'push'
         env:
