@@ -18,6 +18,13 @@ struct TokenWordsTests {
         #expect(TokenWords.words(tokens: ["▁да", "▁,", "▁нет"], times: [0, 0.3, 0.5], end: 1).map(\.text) == ["да,", "нет"])
     }
 
+    /// sherpa-onnx отдаёт начало слова пробелом, а не «▁»: так выглядел реальный вывод на example.wav.
+    @Test func sherpaSpacePrefixStartsWord() {
+        let w = TokenWords.words(tokens: [" Н", "и", "чьих", " не", ",", " ", "лу", "ко"], times: [0.12, 0.16, 0.24, 0.6, 0.7, 9.52, 9.52, 9.64], end: 11)
+        #expect(w.map(\.text) == ["Ничьих", "не,", "луко"])
+        #expect(w.map { ($0.start * 100).rounded() } == [12, 60, 952])
+    }
+
     @Test func emptyInput() {
         #expect(TokenWords.words(tokens: [], times: [], end: 1).isEmpty)
     }

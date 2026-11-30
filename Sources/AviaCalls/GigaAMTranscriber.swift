@@ -1,0 +1,44 @@
+import AviaCallsCore
+import Foundation
+import WhisperKit
+
+/// Локальный распознаватель дорожки: Whisper или GigaAM.
+protocol LocalTranscriber: Actor {
+    /// `levels` — громкость дорожки (Pipeline.levels), `offset` — начало дорожки в шкале встречи.
+    func words(audio: URL, offset: Double, levels: [Float]) async throws -> [Word]
+    /// Освобождает модель в памяти, следующий вызов загрузит её заново.
+    func unload()
+}
+
+extension Transcriber: LocalTranscriber {}
+
+/// GigaAM v4 через sherpa-onnx. Модель обучена на отрезках до 30 с, поэтому дорожку режем на куски речи до 25 с
+/// по громкости. Целые окна, как Whisper, она не теряет, повторная расшифровка пропусков не нужна.
+actor GigaAMTranscriber: LocalTranscriber {
+    private var recognizer: SherpaRecognizer?
+    private static let maxChunk = 25.0
+    private static let batch = 8
+
+    func unload() { recognizer = nil }
+
+    func words(audio: URL, offset: Double, levels: [Float]) async throws -> [Word] {
+        try Task.checkCancellation()
+        guard GigaAMModel.isInstalled else { throw ModelMissing() }
+        guard SilenceGate.loudestWindow(levels, seconds: 30) != nil else { return [] }
+        if recognizer == nil { recognizer = try SherpaRecognizer(folder: GigaAMModel.folder) }
+        let active = recognizer!   // удерживаем на время запуска: unload может освободить его между await
+        let chunks = TranscriptionAudioChunk.owning(SilenceGate.speechChunks(levels, maxLength: Self.maxChunk))
+        var words: [Word] = []
+        for start in stride(from: 0, to: chunks.count, by: Self.batch) {
+            try Task.checkCancellation()
+            let group = Array(chunks[start..<min(start + Self.batch, chunks.count)])
+            let clips = try group.map { chunk in
+                AudioProcessor.convertBufferToArray(buffer: try AudioProcessor.loadAudio(fromPath: audio.path, startTime: chunk.start, endTime: chunk.end))
+            }
+            for (chunk, result) in zip(group, active.recognize(clips)) {
+                words += chunk.place(TokenWords.words(tokens: result.tokens, times: result.times, end: chunk.end - chunk.start), offset: offset)
+            }
+        }
+        return words.sorted { $0.start < $1.start }
+    }
+}

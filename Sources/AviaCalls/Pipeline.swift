@@ -4,7 +4,7 @@ import Foundation
 
 enum Pipeline {
     /// Папка встречи → transcript.md. Готовые segments.json не требуют ни модели, ни сети.
-    static func process(dir: URL, transcriber: Transcriber, configuration: TranscriptionConfiguration = .local) async throws {
+    static func process(dir: URL, transcriber: any LocalTranscriber, configuration: TranscriptionConfiguration = .local) async throws {
         let store = MeetingStore(existing: dir)
         // meeting.json может не быть, если приложение убили до первого сохранения
         let info = (try? store.loadInfo()) ?? MeetingInfo(title: nil, start: Date(), end: nil, participants: [], myName: nil,

@@ -1,7 +1,4 @@
-import CSherpaOnnx
 import Foundation
-
-_ = SherpaOnnxGetVersionStr()   // временно: проверка линковки sherpa-onnx, уберёт задача 4
 
 let args = CommandLine.arguments
 if args.contains("--dump-ax") { CLI.dumpAX(); exit(0) }

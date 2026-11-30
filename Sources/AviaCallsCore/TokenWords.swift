@@ -1,11 +1,12 @@
 /// Слова из токенов GigaAM (sentencepiece): «▁» в начале токена открывает новое слово.
+/// sherpa-onnx отдаёт этот «▁» уже пробелом, поэтому начало слова — любой из двух.
 public enum TokenWords {
     /// `times` — начало каждого токена от начала куска, `end` — длина куска. Конец слова — начало следующего.
     /// Уверенности нет (`p == nil`): пороги HallucinationGate подобраны под Whisper.
     public static func words(tokens: [String], times: [Float], end: Double) -> [Word] {
         var pieces: [(start: Double, text: String)] = []
         for (token, time) in zip(tokens, times) {
-            let opens = token.hasPrefix("▁")
+            let opens = token.hasPrefix("▁") || token.hasPrefix(" ")
             let text = opens ? String(token.dropFirst()) : token
             let punctuation = !text.isEmpty && text.allSatisfy { $0.isPunctuation }
             if pieces.isEmpty || (opens && !punctuation) {
