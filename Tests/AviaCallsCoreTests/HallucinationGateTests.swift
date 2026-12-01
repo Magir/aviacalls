@@ -25,9 +25,16 @@ import Testing
         #expect(HallucinationGate.keep(words).map(\.text) == ["мы", "решили", "так"])
     }
 
+    /// GigaAM на шуме микрофона выдумывает английские фразы до 9 слов, звонок 2026-12-01.
+    @Test func dropsUncertainPhraseUpToTenWords() {
+        let junk = ["Of", "course,", "the", "first", "time", "Of", "course,", "the", "corre"].enumerated()
+            .map { w(Double($0.offset) * 0.3, $0.element, p: 0.13) }
+        #expect(HallucinationGate.keep(junk + [w(10, "Угу.", p: 0.46)]).map(\.text) == ["Угу."])
+    }
+
     @Test func keepsLongRunEvenIfUncertain() {
-        let words = (0..<6).map { w(Double($0) * 0.5, "слово", p: 0.1) }
-        #expect(HallucinationGate.keep(words).count == 6)
+        let words = (0..<11).map { w(Double($0) * 0.5, "слово", p: 0.1) }
+        #expect(HallucinationGate.keep(words).count == 11)
     }
 
     @Test func keepsWordsWithoutProbability() {

@@ -44,7 +44,9 @@ actor GigaAMTranscriber: LocalTranscriber {
                 AudioProcessor.convertBufferToArray(buffer: try AudioProcessor.loadAudio(fromPath: audio.path, startTime: chunk.start, endTime: chunk.end))
             }
             for (chunk, result) in zip(group, active.recognize(clips)) {
-                words += chunk.place(TokenWords.words(tokens: result.tokens, times: result.times, end: chunk.end - chunk.start), offset: offset)
+                let found = TokenWords.words(tokens: result.tokens, times: result.times, logProbs: result.logProbs,
+                                             end: chunk.end - chunk.start)
+                words += chunk.place(found, offset: offset)
             }
         }
         return words.sorted { $0.start < $1.start }

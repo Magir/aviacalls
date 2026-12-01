@@ -32,6 +32,15 @@ struct TokenWordsTests {
         #expect(w.map { ($0.start * 100).rounded() } == [12, 60, 952])
     }
 
+    /// Уверенность слова — вероятность всех его токенов с буквами вместе, точка на неё не влияет.
+    /// Числа из звонка 2026-12-01: выдуманное на шуме «Okay» — O −2,0 и kay −0,75, настоящее «Да» — −0,05.
+    @Test func wordProbabilityFromTokenLogProbs() {
+        let w = TokenWords.words(tokens: [" O", "kay", ".", " Да", " —"], times: [0, 0.1, 0.2, 0.5, 0.8],
+                                 logProbs: [-2.0, -0.75, -0.3, -0.05, -0.4], end: 1)
+        #expect(w.map(\.text) == ["Okay.", "Да", "—"])
+        #expect(w.map { ($0.p! * 1000).rounded() } == [64, 951, 1000])
+    }
+
     @Test func emptyInput() {
         #expect(TokenWords.words(tokens: [], times: [], end: 1).isEmpty)
     }

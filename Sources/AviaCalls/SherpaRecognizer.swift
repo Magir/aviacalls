@@ -35,8 +35,8 @@ final class SherpaRecognizer {
 
     deinit { SherpaOnnxDestroyOfflineRecognizer(recognizer) }
 
-    /// Клипы 16 кГц моно. На выходе токены и время начала каждого от начала клипа.
-    func recognize(_ clips: [[Float]]) -> [(tokens: [String], times: [Float])] {
+    /// Клипы 16 кГц моно. На выходе токены, время начала каждого от начала клипа и логарифм его вероятности.
+    func recognize(_ clips: [[Float]]) -> [(tokens: [String], times: [Float], logProbs: [Float])] {
         let streams = clips.map { clip -> OpaquePointer in
             let stream = SherpaOnnxCreateOfflineStream(recognizer)!
             clip.withUnsafeBufferPointer { SherpaOnnxAcceptWaveformOffline(stream, 16000, $0.baseAddress, Int32($0.count)) }
@@ -46,12 +46,13 @@ final class SherpaRecognizer {
         var pointers: [OpaquePointer?] = streams
         SherpaOnnxDecodeMultipleOfflineStreams(recognizer, &pointers, Int32(streams.count))
         return streams.map { stream in
-            guard let result = SherpaOnnxGetOfflineStreamResult(stream) else { return ([], []) }
+            guard let result = SherpaOnnxGetOfflineStreamResult(stream) else { return ([], [], []) }
             defer { SherpaOnnxDestroyOfflineRecognizerResult(result) }
             let r = result.pointee
             let count = Int(r.count)
-            guard count > 0, let tokens = r.tokens_arr, let times = r.timestamps else { return ([], []) }
-            return ((0..<count).map { String(cString: tokens[$0]!) }, Array(UnsafeBufferPointer(start: times, count: count)))
+            guard count > 0, let tokens = r.tokens_arr, let times = r.timestamps else { return ([], [], []) }
+            let logProbs = r.ys_log_probs.map { Array(UnsafeBufferPointer(start: $0, count: count)) } ?? []
+            return ((0..<count).map { String(cString: tokens[$0]!) }, Array(UnsafeBufferPointer(start: times, count: count)), logProbs)
         }
     }
 }
