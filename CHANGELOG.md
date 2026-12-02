@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-02
+
 ### Added
 
 - Расшифровка на Mac моделью GigaAM v4: на рабочих встречах ошибается не чаще Whisper, а работает в 2,5–3 раза быстрее. У новых пользователей она стоит по умолчанию; кто уже скачал Whisper, остаётся на нём и может переключиться в настройках. Каждую модель можно поставить и удалить отдельно.
@@ -165,7 +167,8 @@
 - Уведомления о начале и конце записи, готовой расшифровке и сбоях; иконка мигает во время записи и показывает проблему.
 - Установка одной командой через `install.sh`.
 
-[Unreleased]: https://github.com/Magir/aviacalls/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/Magir/aviacalls/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/Magir/aviacalls/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Magir/aviacalls/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/Magir/aviacalls/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/Magir/aviacalls/compare/v0.7.0...v0.8.0
