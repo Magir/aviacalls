@@ -36,7 +36,8 @@ enum CLI {
                 let folder = URL(fileURLWithPath: dir)
                 let cached = MeetingStore(existing: folder).loadWords() != nil
                 let mode = TranscriptionMode(rawValue: UserDefaults.standard.string(forKey: "transcriptionMode") ?? "") ?? .local
-                let local = LocalModel(setting: UserDefaults.standard.string(forKey: "localModel"))
+                let local = LocalModel(setting: UserDefaults.standard.string(forKey: "localModel"),
+                                       whisperInstalled: WhisperModel.isInstalled)
                 var configuration = TranscriptionConfiguration.local
                 if !cached && mode == .openRouter {
                     let model = UserDefaults.standard.string(forKey: "openRouterTranscriptionModel")?.trimmingCharacters(in: .whitespacesAndNewlines)
