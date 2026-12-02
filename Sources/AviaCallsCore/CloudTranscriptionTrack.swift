@@ -23,6 +23,16 @@ public struct TranscriptionAudioChunk: Codable, Equatable, Sendable {
         return chunks
     }
 
+    /// Куски речи от SilenceGate.speechChunks: соседи могут перекрываться отступами. Граница — середина между
+    /// концом куска и началом следующего, так слово из перекрытия достаётся одному куску.
+    public static func owning(_ chunks: [(start: Double, end: Double)]) -> [Self] {
+        chunks.indices.map { i in
+            let from = i == 0 ? chunks[i].start : (chunks[i - 1].end + chunks[i].start) / 2
+            let to = i + 1 == chunks.count ? chunks[i].end : (chunks[i].end + chunks[i + 1].start) / 2
+            return Self(start: chunks[i].start, end: chunks[i].end, ownedStart: from, ownedEnd: to)
+        }
+    }
+
     public func place(_ words: [Word], offset: Double) -> [Word] {
         words.compactMap { word in
             let midpoint = start + (word.start + word.end) / 2

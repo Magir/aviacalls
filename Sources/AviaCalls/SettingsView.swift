@@ -70,6 +70,9 @@ struct SettingsView: View {
                 if transcription.mode == .local {
                     Text("Речь распознаётся на твоём Mac. Аудио не отправляется во внешние сервисы, API-ключ не нужен. Модель распознавания ставится в блоке ниже.")
                         .font(.callout)
+                    Picker("Модель", selection: $transcription.localModel) {
+                        ForEach(LocalModel.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
                 } else {
                     Text("Аудиозапись отправляется в OpenRouter и провайдеру выбранной модели. Расшифровка платная и расходует лимит твоего ключа OpenRouter. Скачивать модель на Mac не нужно.")
                         .font(.callout)
@@ -297,36 +300,47 @@ private struct ModelSection: View {
     @ObservedObject var recorder: RecorderController
 
     var body: some View {
-        Section("Модель распознавания на Mac") {
-            switch recorder.model {
-            case .ready:
-                HStack {
-                    Label("Установлена", systemImage: "checkmark.circle").foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Удалить модель", role: .destructive) { recorder.removeModel() }
-                        .disabled(recorder.jobs > 0)
-                        .help(recorder.jobs > 0 ? "Дождись конца расшифровки" : "Освободит \(WhisperModel.downloadSize) на диске")
-                }
-            case .missing:
-                HStack {
-                    Label("Не установлена", systemImage: "arrow.down.circle").foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Установить (\(WhisperModel.downloadSize))") { recorder.installModel() }
-                }
-            case .downloading(let fraction):
-                ProgressView(value: fraction) { Text("Качаю модель: \(Int(fraction * 100))%") }
-            case .preparing:
-                HStack {
-                    ProgressView().controlSize(.small)
-                    Text("Готовлю модель к работе, это пара минут")
-                }
-            case .failed(let message):
-                Text("Модель не установилась: \(message)").foregroundStyle(.red).textSelection(.enabled)
-                Button("Повторить установку") { recorder.installModel() }
-            }
-            Text("Whisper large-v3-turbo, \(WhisperModel.downloadSize). Нужна только для расшифровки на Mac; с OpenRouter её можно удалить. Без модели встречи в режиме «На Mac» записываются и ждут установки.")
+        Section("Модели распознавания на Mac") {
+            ForEach(LocalModel.allCases, id: \.self) { ModelRow(model: $0, recorder: recorder) }
+            Text("Whisper понимает 99 языков. GigaAM v4 — русский и английский. Без выбранной модели встречи в режиме «На Mac» записываются и ждут установки.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct ModelRow: View {
+    let model: LocalModel
+    @ObservedObject var recorder: RecorderController
+
+    var body: some View {
+        switch recorder.models[model] ?? .missing {
+        case .ready:
+            HStack {
+                Text("\(model.title), \(model.downloadSize)")
+                Spacer()
+                Label("Установлена", systemImage: "checkmark.circle").foregroundStyle(.secondary)
+                Button("Удалить модель", role: .destructive) { recorder.removeModel(model) }
+                    .disabled(recorder.jobs > 0)
+                    .help(recorder.jobs > 0 ? "Дождись конца расшифровки" : "Освободит \(model.downloadSize) на диске")
+            }
+        case .missing:
+            HStack {
+                Text("\(model.title), \(model.downloadSize)")
+                Spacer()
+                Label("Не установлена", systemImage: "arrow.down.circle").foregroundStyle(.secondary)
+                Button("Установить (\(model.downloadSize))") { recorder.installModel(model) }
+            }
+        case .downloading(let fraction):
+            ProgressView(value: fraction) { Text("\(model.title): качаю, \(Int(fraction * 100))%") }
+        case .preparing:
+            HStack {
+                ProgressView().controlSize(.small)
+                Text(model == .whisper ? "\(model.title): готовлю к работе, это пара минут" : "\(model.title): готовлю к работе")
+            }
+        case .failed(let message):
+            Text("\(model.title) не установилась: \(message)").foregroundStyle(.red).textSelection(.enabled)
+            Button("Повторить установку") { recorder.installModel(model) }
         }
     }
 }

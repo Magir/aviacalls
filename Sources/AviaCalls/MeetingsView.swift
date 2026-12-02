@@ -157,7 +157,8 @@ private struct ModelBanner: View {
                 case .missing, .failed:
                     Text("Модель распознавания речи не установлена. Встречи записываются, но не расшифровываются.")
                     Spacer()
-                    Button("Скачать (\(WhisperModel.downloadSize))") { recorder.installModel() }
+                    let local = recorder.transcription.localModel
+                    Button("Скачать \(local.title) (\(local.downloadSize))") { recorder.installModel(local) }
                 case .downloading(let fraction):
                     ProgressView(value: fraction) { Text("Качаю модель распознавания: \(Int(fraction * 100))%") }
                 case .preparing:

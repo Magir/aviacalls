@@ -8,9 +8,12 @@ SIGN        ?= -
 SU_FEED_URL ?=
 SPARKLE_PUB_KEY ?=
 
-.PHONY: app zip run test clean icon
+.PHONY: app zip run test clean icon vendor
 
-app:
+vendor:
+	scripts/fetch-sherpa-onnx.sh
+
+app: vendor
 	swift build -c release
 	rm -rf $(APP)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources $(APP)/Contents/Frameworks
@@ -26,6 +29,7 @@ app:
 	for b in .build/release/*.bundle; do [ -d "$$b" ] && cp -R "$$b" $(APP)/Contents/Resources/ || true; done
 	@FW=$$(find .build/artifacts -type d -name Sparkle.framework | head -1); \
 	if [ -n "$$FW" ]; then cp -R "$$FW" $(APP)/Contents/Frameworks/; else echo "warning: Sparkle.framework not found"; exit 1; fi
+	cp Vendor/sherpa-onnx/lib/libsherpa-onnx-c-api.dylib Vendor/sherpa-onnx/lib/libonnxruntime.dylib $(APP)/Contents/Frameworks/
 	codesign --force --deep --sign "$(SIGN)" $(APP)
 	@[ "$(SIGN)" = "-" ] || codesign -d -r- $(APP) 2>&1 | grep -q 'certificate'  # requirement по сертификату, не cdhash
 	@echo "Built $(APP) ($(APP_VERSION))"
@@ -38,7 +42,7 @@ zip: app
 run: app
 	open $(APP)
 
-test:
+test: vendor
 	swift test
 
 icon:
