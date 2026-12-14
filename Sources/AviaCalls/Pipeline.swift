@@ -74,8 +74,9 @@ enum Pipeline {
         let names = VoiceNaming.names(voices.segments, timeline: timeline, myName: myName, end: end)
         for (voice, r) in names.sorted(by: { $0.key < $1.key }) {
             let shares = r.shares.filter { $0.value >= 0.5 }.sorted { $0.value > $1.value }.map { String(format: "%@ %.2f", $0.key, $0.value) }
-            NSLog("Pipeline: голос %d: %.0f с, %@ (%@); доли: %@", voice, r.speech, r.name ?? "без имени", r.reason?.rawValue ?? "-",
-                  shares.joined(separator: ", "))
+            let muted = r.muted.filter { $0.value >= 1 && (r.shares[$0.key] ?? 0) >= 0.5 }.sorted { $0.value > $1.value }.map { String(format: "%@ %.0f с", $0.key, $0.value) }
+            NSLog("Pipeline: голос %d: %.0f с, %@ (%@); доли: %@; в мьюте: %@", voice, r.speech, r.name ?? "без имени", r.reason?.rawValue ?? "-",
+                  shares.joined(separator: ", "), muted.joined(separator: ", "))
         }
         return VoiceNaming.spans(voices.segments, names: names)
     }

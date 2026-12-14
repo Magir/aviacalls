@@ -87,6 +87,13 @@ public enum VoiceNaming {
     public static var minLabelCoverage = 0.2
     /// …и у одного кандидата из неё не меньше этой доли.
     public static var minLabelShare = 0.6
+    /// Голос, который заметно звучал внутри мьюта участника, не его, какой бы высокой ни была доля. Доля прощает 5% речи,
+    /// а у человека, который почти не мьютится, эти 5% — весь его мьют: склейка двух голосов получала его имя.
+    /// Края мьюта не считаем: там состояние микрофона запаздывает за опросом, а границы речи — за диаризацией.
+    public static var mutedMargin = 2.0
+    /// Сколько речи внутри мьюта участника хватает, чтобы голос был не его: секунд, но не меньше доли речи голоса.
+    public static var maxMutedSpeech = 5.0
+    public static var maxMutedShare = 0.02
 
     public enum Reason: String, Sendable { case mic, background, label }
 
@@ -96,6 +103,7 @@ public enum VoiceNaming {
         public var speech: Double                // секунд речи голоса
         public var shares: [String: Double]      // доля речи при открытом микрофоне, где состояние известно достаточно
         public var labels: [String: Double]      // секунд речи под меткой говорящего Zoom
+        public var muted: [String: Double] = [:] // секунд речи, пока участник в мьюте или не на встрече (без краёв)
     }
 
     /// Имена голосов. Свой голос в дорожке Zoom не звучит, поэтому `myName` не кандидат.
@@ -106,21 +114,24 @@ public enum VoiceNaming {
         var results: [Int: Result] = [:]
         for (voice, own) in Dictionary(grouping: segments, by: \.voice) {
             let speech = own.reduce(0) { $0 + max(0, $1.end - $1.start) }
-            var on: [String: Double] = [:], known: [String: Double] = [:], labels: [String: Double] = [:]
+            var on: [String: Double] = [:], known: [String: Double] = [:], labels: [String: Double] = [:], muted: [String: Double] = [:]
             for s in own {
                 for p in people {
                     let (o, k) = mics.overlap(p, s.start, s.end)
                     on[p, default: 0] += o
                     known[p, default: 0] += k
+                    let m = mics.muted(p, s.start, s.end, margin: mutedMargin)
+                    if m > 0 { muted[p, default: 0] += m }
                 }
                 for (n, t) in mics.labels(s.start, s.end) where n != myName { labels[n, default: 0] += t }
             }
             var shares: [String: Double] = [:]
             for p in people where (known[p] ?? 0) >= minKnown * speech && (known[p] ?? 0) > 0 { shares[p] = (on[p] ?? 0) / known[p]! }
-            var result = Result(name: nil, reason: nil, speech: speech, shares: shares, labels: labels)
+            var result = Result(name: nil, reason: nil, speech: speech, shares: shares, labels: labels, muted: muted)
+            let notThem = Set(muted.filter { $0.value >= max(maxMutedSpeech, maxMutedShare * speech) }.keys)
             if speech >= minSpeech {
                 // фоновый микрофон открыт всегда и ничего не доказывает: он кандидат, только если других нет
-                let eligible = shares.filter { $0.value >= minShare }.keys
+                let eligible = shares.filter { $0.value >= minShare && !notThem.contains($0.key) }.keys
                 let deliberate = eligible.filter { !background.contains($0) }
                 let pool = deliberate.isEmpty ? Array(eligible) : deliberate
                 let others = shares.filter { !background.contains($0.key) }.values.max() ?? 0
@@ -130,7 +141,7 @@ public enum VoiceNaming {
                 } else if pool.count != 1 {
                     // спорят несколько, или по микрофонам не видно никого: решает метка Zoom, если она есть.
                     // Не видно никого — тогда кандидаты все, чей микрофон не известен достаточно, чтобы их исключить.
-                    let open = pool.isEmpty ? people.filter { shares[$0] == nil } : Set(pool)
+                    let open = (pool.isEmpty ? people.filter { shares[$0] == nil } : Set(pool)).subtracting(notThem)
                     let labelled = labels.values.reduce(0, +)
                     if labelled >= minLabelCoverage * speech,
                        let best = labels.filter({ open.contains($0.key) }).max(by: { ($0.value, $1.key) < ($1.value, $0.key) }),
@@ -203,6 +214,16 @@ struct MicReplay {
             }
         }
         return (on, known)
+    }
+
+    /// Сколько секунд отрезка участник точно молчал: микрофон выключен или его нет на встрече. От каждого такого
+    /// интервала отрезаем `margin` с обоих краёв.
+    func muted(_ name: String, _ a: Double, _ b: Double, margin: Double) -> Double {
+        var x = 0.0
+        for p in pieces[name] ?? [] where p.state == .off || p.state == .absent {
+            x += max(0, min(b, p.t1 - margin) - max(a, p.t0 + margin))
+        }
+        return x
     }
 
     /// Секунды отрезка под меткой говорящего, по именам.

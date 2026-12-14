@@ -96,6 +96,26 @@ private func w(_ start: Double, _ text: String, len: Double = 0.4) -> Word { Wor
         #expect(names[0]?.name == "Ann")
     }
 
+    /// Yury почти не мьютится (66% встречи, до фонового не дотягивает), и голос звучит при его открытом микрофоне в 96%
+    /// речи. Но весь его единственный мьют 600–640 этот голос говорит: это не Yury, а склейка с кем-то ещё.
+    @Test func speechThroughMuteIsNotTheirs() {
+        let t = [ev(0, .mic(name: "Yury", on: true)), ev(600, .mic(name: "Yury", on: false)),
+                 ev(640, .mic(name: "Yury", on: true)), ev(700, .mic(name: "Yury", on: nil))]
+        let names = VoiceNaming.names([seg(0, 590, 0), seg(605, 630, 0)], timeline: t, myName: "Ivan", end: 1000)
+        #expect(names[0]!.shares["Yury"]! >= VoiceNaming.minShare)
+        #expect(names[0]?.muted["Yury"] == 25)
+        #expect(names[0]?.name == nil)
+    }
+
+    /// Речь, задевшая мьют на секунду-полторы с краю, — запаздывание опроса и границ диаризации, а не чужой голос.
+    @Test func muteEdgesAreForgiven() {
+        let t = [ev(0, .mic(name: "Ann", on: true)), ev(100, .mic(name: "Ann", on: false)),
+                 ev(200, .mic(name: "Ann", on: true)), ev(300, .mic(name: "Ann", on: false))]
+        let names = VoiceNaming.names([seg(10, 101.5, 0), seg(198.5, 301.5, 0)], timeline: t, myName: "Ivan", end: 400)
+        #expect(names[0]?.muted["Ann"] == nil)
+        #expect(names[0]?.name == "Ann")
+    }
+
     @Test func zoomLabelBreaksTie() {
         var t = timeline
         t.append(ev(11, .speaker("Bob")))
