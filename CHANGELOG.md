@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-14
+
 ### Fixed
 
 - Различение голосов: если диаризация встречи не удалась (не хватило памяти, Mac уснул, вышло время), она больше не запускается заново при каждой пересборке транскрипта и не тратит минуты процессора. Снова её попробуют после обновления приложения или переустановки моделей голосов.
@@ -179,7 +181,8 @@
 - Уведомления о начале и конце записи, готовой расшифровке и сбоях; иконка мигает во время записи и показывает проблему.
 - Установка одной командой через `install.sh`.
 
-[Unreleased]: https://github.com/Magir/aviacalls/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/Magir/aviacalls/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/Magir/aviacalls/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/Magir/aviacalls/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/Magir/aviacalls/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/Magir/aviacalls/compare/v0.9.0...v0.10.0
