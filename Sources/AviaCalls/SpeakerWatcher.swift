@@ -15,8 +15,6 @@ final class SpeakerWatcher {
     static let maxWidth = 1600.0
     /// Без координат плиток снимаем верх окна встречи: в «Докладчике» полоса миниатюр там.
     static let topBand = 0.25
-    /// Имя, прочитанное под рамкой, помним столько секунд, пока рамка стоит на том же месте: OCR дороже поиска рамки.
-    static let ocrCache = 3.0
     /// Список окон и экранов берём не чаще: SCShareableContent — межпроцессный запрос, а окна меняются редко.
     static let contentCache = 2.0
 
@@ -36,7 +34,7 @@ final class SpeakerWatcher {
     private var start = Date()
     private var busy = false
     private var tracker = SpeakerFrameTracker()
-    private var cached: (key: CGRect, name: String?, at: Date)?
+    private var reads = SpeakerReadCache()
     private var content: (value: SCShareableContent, at: Date)?
     private var loggedMissingWindow = false
     /// Растёт на каждом begin/end: кадр, снятый в прошлом сеансе (захват и Vision идут с await), в новую запись не попадает.
@@ -46,7 +44,7 @@ final class SpeakerWatcher {
         session += 1
         self.start = start
         tracker = SpeakerFrameTracker()
-        cached = nil
+        reads = SpeakerReadCache()
         content = nil
         loggedMissingWindow = false
         timer = Timer.scheduledTimer(withTimeInterval: Self.interval, repeats: true) { [weak self] _ in
@@ -68,39 +66,46 @@ final class SpeakerWatcher {
             if let e = tracker.stop(at: t) { onChange(e) }
             return
         }
-        // прошлый кадр ещё разбирается (первый вызов Vision идёт ~40 с) или пропало разрешение на запись экрана:
-        // кадра нет, и через несколько секунд метка снимается, а не держится до конца показа
-        guard !busy, ScreenGrabber.allowed else {
+        // прошлый кадр ещё снимается или разбирается (первый вызов Vision идёт ~40 с): кадр не готов, серия не рвётся,
+        // а без подтверждений метка через несколько секунд снимается
+        if busy {
+            if let e = tracker.waiting(at: t) { onChange(e) }
+            return
+        }
+        // пропало разрешение на запись экрана: кадра не будет, метка не держится до конца показа
+        guard ScreenGrabber.allowed else {
             if let e = tracker.observe(.unknown, at: t) { onChange(e) }
             return
         }
         busy = true
         defer { busy = false }
         let s = session
-        let sight = await look(session: s)
+        let sight = await look(session: s, at: t)
         guard s == session else { return }
         if let e = tracker.observe(sight, at: t) { onChange(e) }
     }
 
     /// Один кадр полосы → кого видно в рамке.
-    private func look(session s: Int) async -> SpeakerFrameTracker.Sight {
-        guard let shot = await capture() else { return .unknown }
+    /// Номер сеанса проверяется после каждого await: кадр, начатый до конца записи, в следующую не попадает
+    /// и не запускает в ней Vision.
+    private func look(session s: Int, at t: Double) async -> SpeakerFrameTracker.Sight {
+        guard let shot = await capture(session: s) else { return .unknown }
+        guard s == session else { return .unknown }
         let ctx = context
-        // кэш только держит уже подтверждённого говорящего; сменить говорящего может лишь свежее чтение,
-        // иначе повтор из кэша (за 3 с плитки могли переставиться) засчитался бы как второй кадр серии
-        let cache = cached.flatMap { Date().timeIntervalSince($0.at) < Self.ocrCache && $0.name != nil && $0.name == tracker.current ? $0 : nil }
+        let (cache, confirmed) = (reads, tracker.current)
         let result = await Task.detached(priority: .utility) {
-            Self.analyze(shot.image, source: shot.source, tiles: ctx.tiles, names: ctx.names, myName: ctx.myName, cached: cache.map { ($0.key, $0.name) })
+            Self.analyze(shot.image, source: shot.source, tiles: ctx.tiles, names: ctx.names, myName: ctx.myName,
+                         cache: cache, confirmed: confirmed, at: t)
         }.value
         guard s == session else { return .unknown }
-        if let read = result.read { cached = (read.key, read.name, Date()) }
+        if let read = result.read { reads.remember(read.name, at: read.key, time: t) }
         return result.sight
     }
 
     private struct Shot { let image: CGImage; let source: CGRect }   // source — снятая область в точках экрана
 
-    private func capture() async -> Shot? {
-        guard let content = await shareableContent() else { return nil }
+    private func capture(session s: Int) async -> Shot? {
+        guard let content = await shareableContent(session: s), s == session else { return nil }
         let zoom = content.windows.filter { $0.owningApplication?.bundleIdentifier == ZoomReader.bundleID }
         let strip = SpeakerMatch.strip(context.tiles, within: context.windowFrame)
         let filter: SCContentFilter
@@ -145,16 +150,18 @@ final class SpeakerWatcher {
         config.width = Int(rect.width * scale)
         config.height = Int(rect.height * scale)
         config.showsCursor = false
-        guard let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) else {
+        let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        guard s == session else { return nil }
+        guard let image else {
             self.content = nil   // окно могло закрыться: в следующий раз спросим заново
             return nil
         }
         return Shot(image: image, source: source)
     }
 
-    private func shareableContent() async -> SCShareableContent? {
+    private func shareableContent(session s: Int) async -> SCShareableContent? {
         if let content, Date().timeIntervalSince(content.at) < Self.contentCache { return content.value }
-        guard let fresh = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else { return nil }
+        guard let fresh = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true), s == session else { return nil }
         content = (fresh, Date())
         return fresh
     }
@@ -163,12 +170,12 @@ final class SpeakerWatcher {
         var sight: SpeakerFrameTracker.Sight
         var frames: [CGRect] = []                       // найденные рамки, в точках
         var lines: [String] = []                        // что прочиталось под рамкой
-        var read: (key: CGRect, name: String?)?         // новое имя для кэша OCR
+        var read: (key: CGRect, name: String?)?         // свежее чтение — для кэша
     }
 
     /// Кадр → кого видно в рамке. `source` — снятая область в точках, в тех же координатах, что плитки.
     nonisolated static func analyze(_ image: CGImage, source: CGRect, tiles: [SpeakerTile], names: [String], myName: String?,
-                                    cached: (key: CGRect, name: String?)? = nil) -> Analysis {
+                                    cache: SpeakerReadCache = SpeakerReadCache(), confirmed: String? = nil, at t: Double = 0) -> Analysis {
         guard let pixels = pixels(image) else { return Analysis(sight: .unknown) }
         let found = SpeakerFrame.find(in: pixels)
         var out = Analysis(sight: .nobody)
@@ -179,11 +186,7 @@ final class SpeakerWatcher {
             out.frames.append(pts)
             if let name = SpeakerMatch.tile(for: pts, in: tiles) { who.append(name); continue }
             let key = pts.integral
-            if let cached, abs(cached.key.minX - key.minX) <= 4, abs(cached.key.minY - key.minY) <= 4,
-               abs(cached.key.width - key.width) <= 4 {
-                who.append(cached.name)
-                continue
-            }
+            if let name = cache.name(at: key, time: t, confirmed: confirmed) { who.append(name); continue }
             let lines = readName(image, under: f.rect)
             out.lines += lines
             let name = NameMatch.best(lines, among: names + (myName.map { [$0] } ?? []))

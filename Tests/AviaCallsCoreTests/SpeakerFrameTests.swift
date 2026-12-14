@@ -276,11 +276,83 @@ private func near(_ a: CGRect, _ b: CGRect, _ tol: CGFloat = 4) -> Bool {
         #expect(t.observe(.speaker("Ann"), at: 2.5) == TimedEvent(t: 2, event: .speaker("Ann")))
     }
 
+    // Разбор кадра длится дольше такта 0,5 с: между кадрами идут такты waiting, результат приходит через 0,5–1 с.
+    @Test func slowFramesStillConfirmFirstSpeaker() {
+        var t = SpeakerFrameTracker()
+        #expect(t.waiting(at: 0.5) == nil)
+        #expect(t.observe(.speaker("Bob"), at: 0) == nil)
+        #expect(t.waiting(at: 1.5) == nil)
+        #expect(t.observe(.speaker("Bob"), at: 1) == TimedEvent(t: 0, event: .speaker("Bob")))
+    }
+
+    @Test func slowFramesSwitchConfirmedSpeaker() {
+        var t = SpeakerFrameTracker()
+        _ = t.observe(.speaker("Ann"), at: 8.5); _ = t.observe(.speaker("Ann"), at: 9)
+        #expect(t.observe(.speaker("Bob"), at: 10) == nil)
+        #expect(t.waiting(at: 10.5) == nil)
+        #expect(t.waiting(at: 11) == nil)
+        #expect(t.observe(.speaker("Bob"), at: 11) == TimedEvent(t: 10, event: .speaker("Bob")))
+        #expect(t.current == "Bob")
+    }
+
+    @Test func slowFramesDropVanishedFrame() {
+        var t = SpeakerFrameTracker()
+        _ = t.observe(.speaker("Ann"), at: 8.5); _ = t.observe(.speaker("Ann"), at: 9)
+        #expect(t.observe(.nobody, at: 10) == nil)
+        #expect(t.waiting(at: 10.5) == nil)
+        #expect(t.observe(.nobody, at: 11) == TimedEvent(t: 10, event: .speaker(nil)))
+    }
+
+    @Test func longHangStillDropsSpeaker() {
+        var t = SpeakerFrameTracker()
+        _ = t.observe(.speaker("Ann"), at: 0); _ = t.observe(.speaker("Ann"), at: 0.5)
+        for i in 1...9 { #expect(t.waiting(at: 0.5 + Double(i) * 0.5) == nil) }
+        #expect(t.waiting(at: 5.5) == TimedEvent(t: 0.5, event: .speaker(nil)))
+        #expect(t.current == nil)
+    }
+
+    @Test func otherNameThatNeverConfirmsDoesNotKeepOldSpeaker() {
+        // кадры Bob приходят реже maxGap и в серию не складываются — Ann от этого не держится бессрочно
+        var t = SpeakerFrameTracker()
+        _ = t.observe(.speaker("Ann"), at: 0); _ = t.observe(.speaker("Ann"), at: 0.5)
+        #expect(t.observe(.speaker("Bob"), at: 2) == nil)
+        #expect(t.observe(.speaker("Bob"), at: 4) == nil)
+        #expect(t.observe(.speaker("Bob"), at: 6) == TimedEvent(t: 0.5, event: .speaker(nil)))
+        #expect(t.current == nil)
+    }
+
     @Test func stopDropsSpeaker() {
         var t = SpeakerFrameTracker()
         #expect(t.stop(at: 1) == nil)
         _ = t.observe(.speaker("Ann"), at: 2); _ = t.observe(.speaker("Ann"), at: 2.5)
         #expect(t.stop(at: 3) == TimedEvent(t: 3, event: .speaker(nil)))
         #expect(t.current == nil)
+    }
+}
+
+@Suite struct SpeakerReadCacheTests {
+    let place = CGRect(x: 300, y: 130, width: 170, height: 96)
+
+    @Test func holdsConfirmedSpeakerOnTheSamePlace() {
+        var c = SpeakerReadCache()
+        c.remember("Ann", at: place, time: 10)
+        #expect(c.name(at: place.offsetBy(dx: 2, dy: -1), time: 12, confirmed: "Ann") == "Ann")
+    }
+
+    @Test func neverConfirmsSomeoneNew() {
+        // повтор из кэша не может быть вторым кадром серии: пока Ann не подтверждена, кэш молчит
+        var c = SpeakerReadCache()
+        c.remember("Ann", at: place, time: 10)
+        #expect(c.name(at: place, time: 10.5, confirmed: nil) == nil)
+        #expect(c.name(at: place, time: 10.5, confirmed: "Bob") == nil)
+    }
+
+    @Test func expiresMovesAndForgets() {
+        var c = SpeakerReadCache()
+        c.remember("Ann", at: place, time: 10)
+        #expect(c.name(at: place, time: 13, confirmed: "Ann") == nil)                          // устарело
+        #expect(c.name(at: place.offsetBy(dx: 176, dy: 0), time: 11, confirmed: "Ann") == nil) // рамка на другой плитке
+        c.remember(nil, at: place, time: 11)
+        #expect(c.name(at: place, time: 11.5, confirmed: "Ann") == nil)                        // не опознали — забыли
     }
 }

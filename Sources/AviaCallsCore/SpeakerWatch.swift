@@ -106,6 +106,10 @@ public enum NameMatch {
 
 /// Сглаживает кадры с рамкой в события `.speaker`: рамка, мелькнувшая на одном кадре, события не даёт.
 /// Событие ставится на время первого кадра серии — так задержка не растёт от подтверждения.
+///
+/// Три разных «нет данных»: `waiting` — кадр ещё не готов (прошлый разбирается дольше такта), серию не рвёт;
+/// `.unknown` — кадр не снялся или рамка не опознана, серию рвёт; кадр с другим именем — тоже не подтверждение
+/// текущего. Текущий говорящий держится, пока его подтверждают кадры, и снимается через `unknownFor` без них.
 public struct SpeakerFrameTracker {
     public enum Sight: Equatable, Sendable {
         case speaker(String)   // рамка вокруг этого участника
@@ -118,7 +122,7 @@ public struct SpeakerFrameTracker {
     /// Подтверждают друг друга только соседние кадры: между ними не больше этого. Иначе серия начинается заново —
     /// кадры с разрывом в полминуты (первый вызов Vision, зависший захват) не приписывают разрыв говорящему.
     public static var maxGap = 1.5
-    /// Без кадров дольше этого говорящего больше не знаем.
+    /// Ни один кадр не показывал текущего говорящего дольше этого — больше его не знаем.
     public static var unknownFor = 5.0
 
     public private(set) var current: String?
@@ -126,7 +130,7 @@ public struct SpeakerFrameTracker {
     private var since = 0.0
     private var lastCandidate = 0.0
     private var count = 0
-    private var lastKnown: Double?
+    private var confirmedAt: Double?   // последний кадр, который показал текущего говорящего
 
     public init() {}
 
@@ -135,31 +139,68 @@ public struct SpeakerFrameTracker {
         switch sight {
         case .unknown:
             candidate = nil   // серия прервалась
-            guard let last = lastKnown, t - last >= Self.unknownFor else { return nil }
-            lastKnown = nil
-            guard current != nil else { return nil }
-            current = nil
-            return TimedEvent(t: last, event: .speaker(nil))
+            return age(at: t)
         case .nobody: value = nil
         case .speaker(let n): value = n
         }
-        lastKnown = t
-        guard value != current else { candidate = nil; return nil }
+        if value == current {
+            candidate = nil
+            confirmedAt = t
+            return nil
+        }
         if candidate == .some(value), t - lastCandidate <= Self.maxGap {
             count += 1
         } else {
             candidate = .some(value); since = t; count = 1
         }
         lastCandidate = t
-        guard count >= Self.confirm else { return nil }
+        guard count >= Self.confirm else { return age(at: t) }
         current = value
+        confirmedAt = t
         candidate = nil
         return TimedEvent(t: since, event: .speaker(value))
     }
+
+    /// Такт без кадра: прошлый ещё снимается или разбирается. Серию не рвёт — от устаревшей серии защищает maxGap.
+    public mutating func waiting(at t: Double) -> TimedEvent? { age(at: t) }
 
     /// Кадры больше не снимаем (показ кончился): метку снимаем сразу.
     public mutating func stop(at t: Double) -> TimedEvent? {
         defer { self = SpeakerFrameTracker() }
         return current == nil ? nil : TimedEvent(t: t, event: .speaker(nil))
+    }
+
+    private mutating func age(at t: Double) -> TimedEvent? {
+        guard current != nil, let seen = confirmedAt, t - seen >= Self.unknownFor else { return nil }
+        current = nil
+        confirmedAt = nil
+        return TimedEvent(t: seen, event: .speaker(nil))
+    }
+}
+
+/// Имя, прочитанное под рамкой, на несколько секунд: OCR дороже поиска рамки. Кэш только держит уже подтверждённого
+/// говорящего, сменить говорящего может лишь свежее чтение: за эти секунды плитки могли переставиться, и повтор
+/// из кэша засчитался бы вторым кадром серии.
+public struct SpeakerReadCache: Sendable {
+    public static var lifetime = 3.0
+    /// Рамка на том же месте, с точностью до стольких точек.
+    public static var tolerance: CGFloat = 4
+
+    private struct Entry: Sendable { var key: CGRect; var name: String; var at: Double }
+    private var entry: Entry?
+
+    public init() {}
+
+    /// Что прочиталось под рамкой `key`; nil (не опознали) кэш очищает.
+    public mutating func remember(_ name: String?, at key: CGRect, time t: Double) {
+        entry = name.map { Entry(key: key, name: $0, at: t) }
+    }
+
+    /// Имя для рамки на месте `key`, если оно и есть подтверждённый говорящий `confirmed`.
+    public func name(at key: CGRect, time t: Double, confirmed: String?) -> String? {
+        guard let e = entry, let confirmed, e.name == confirmed, t - e.at < Self.lifetime,
+              abs(e.key.minX - key.minX) <= Self.tolerance, abs(e.key.minY - key.minY) <= Self.tolerance,
+              abs(e.key.width - key.width) <= Self.tolerance, abs(e.key.height - key.height) <= Self.tolerance else { return nil }
+        return e.name
     }
 }
