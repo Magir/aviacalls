@@ -208,6 +208,17 @@ private func w(_ start: Double, _ text: String, len: Double = 0.4) -> Word { Wor
         #expect(VoiceFailure(app: "1", at: at, reason: "").allowsRetry(app: "1", modelsInstalledAt: at.addingTimeInterval(60)))
     }
 
+    /// Самосборка всегда «0.0.0-dev»: пересборка должна давать повтор, иначе одна неудача залипает навсегда.
+    @Test func rebuildWithSameVersionRetries() {
+        let before = VoiceFailure.build(version: "0.0.0-dev", executableModified: at)
+        let after = VoiceFailure.build(version: "0.0.0-dev", executableModified: at.addingTimeInterval(3600))
+        #expect(before != after)
+        let f = VoiceFailure(app: before, at: at, reason: "")
+        #expect(!f.allowsRetry(app: before, modelsInstalledAt: nil))
+        #expect(f.allowsRetry(app: after, modelsInstalledAt: nil))
+        #expect(VoiceFailure.build(version: nil, executableModified: nil) == "dev ?")
+    }
+
     @Test func storedNextToMeeting() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("aviacalls-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

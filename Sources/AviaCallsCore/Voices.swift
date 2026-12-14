@@ -22,14 +22,22 @@ public struct VoiceDiarization: Codable, Equatable, Sendable {
 /// транскрипта, каждый раз минуты на CPU. Пробуем снова, только если с тех пор поменялись код или модели.
 public struct VoiceFailure: Codable, Equatable, Sendable {
     public var version: Int     // VoiceDiarization.currentVersion
-    public var app: String      // версия приложения
+    public var app: String      // сборка приложения, см. build(version:executableModified:)
     public var at: Date
     public var reason: String
     public init(version: Int = VoiceDiarization.currentVersion, app: String, at: Date, reason: String) {
         self.version = version; self.app = app; self.at = at; self.reason = reason
     }
 
-    /// Пробовать ли снова: обновилось приложение или формат диаризации, или модели переставили после неудачи.
+    /// Какой сборкой приложения записана неудача. Одной версии мало: у самосборки (`make app` без APP_VERSION,
+    /// `swift build`) она не меняется, и встреча после одной неудачи не диаризовалась бы никогда. Поэтому к версии
+    /// добавляем время изменения исполняемого файла: оно новое у каждой сборки и у каждого обновления.
+    public static func build(version: String?, executableModified: Date?) -> String {
+        let stamp = executableModified.map { String(Int($0.timeIntervalSince1970)) } ?? "?"
+        return "\(version ?? "dev") \(stamp)"
+    }
+
+    /// Пробовать ли снова: пересобрано или обновлено приложение, сменился формат диаризации или модели переставили после неудачи.
     public func allowsRetry(app current: String, modelsInstalledAt: Date?) -> Bool {
         version != VoiceDiarization.currentVersion || app != current || (modelsInstalledAt.map { $0 > at } ?? false)
     }

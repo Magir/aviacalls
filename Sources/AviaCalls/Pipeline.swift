@@ -61,7 +61,9 @@ enum Pipeline {
     /// Неудача запоминается в voices.failed.json: следующая сборка не тратит на неё минуты, пока не обновятся код или модели.
     private static func voiceSpans(dir: URL, store: MeetingStore, timeline: [TimedEvent], myName: String, end: Double) async throws -> [VoiceSpan] {
         var voices = store.loadVoices()
-        let app = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+        let executable = Bundle.main.executableURL.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path) }
+        let app = VoiceFailure.build(version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+                                     executableModified: executable?[.modificationDate] as? Date)
         let failed = store.loadVoiceFailure().map { !$0.allowsRetry(app: app, modelsInstalledAt: VoiceModel.package.installedAt) } ?? false
         if voices == nil, failed {
             NSLog("Pipeline: диаризация этой встречи уже не удалась (voices.failed.json), подпись только по микрофонам")
