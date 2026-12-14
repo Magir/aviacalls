@@ -116,6 +116,12 @@ public final class MeetingStore {
     }
     public func save(words: TrackWords) throws { try write(words, "segments.json") }
     public func loadWords() -> TrackWords? { try? read("segments.json") }
+    /// Голоса дорожки Zoom. Файл старой версии диаризации не считается.
+    public func save(voices: VoiceDiarization) throws { try write(voices, "voices.json") }
+    public func loadVoices() -> VoiceDiarization? {
+        guard let v: VoiceDiarization = try? read("voices.json"), v.version == VoiceDiarization.currentVersion else { return nil }
+        return v
+    }
     public func save(screenshots: [Screenshot]) throws { try write(screenshots, "screenshots.json") }
     public func loadScreenshots() -> [Screenshot] { (try? read("screenshots.json")) ?? [] }
     public func save(transcript: String) throws {
