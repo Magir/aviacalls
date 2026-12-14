@@ -122,6 +122,9 @@ public final class MeetingStore {
         guard let v: VoiceDiarization = try? read("voices.json"), v.version == VoiceDiarization.currentVersion else { return nil }
         return v
     }
+    public func save(voiceFailure: VoiceFailure) throws { try write(voiceFailure, "voices.failed.json") }
+    public func loadVoiceFailure() -> VoiceFailure? { try? read("voices.failed.json") }
+    public func removeVoiceFailure() { try? fm.removeItem(at: dir.appendingPathComponent("voices.failed.json")) }
     public func save(screenshots: [Screenshot]) throws { try write(screenshots, "screenshots.json") }
     public func loadScreenshots() -> [Screenshot] { (try? read("screenshots.json")) ?? [] }
     public func save(transcript: String) throws {

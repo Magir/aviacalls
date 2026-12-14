@@ -18,6 +18,23 @@ public struct VoiceDiarization: Codable, Equatable, Sendable {
     public init(version: Int = VoiceDiarization.currentVersion, segments: [VoiceSegment]) { self.version = version; self.segments = segments }
 }
 
+/// voices.failed.json: диаризация этой встречи не удалась. Без метки она повторялась бы при каждой пересборке
+/// транскрипта, каждый раз минуты на CPU. Пробуем снова, только если с тех пор поменялись код или модели.
+public struct VoiceFailure: Codable, Equatable, Sendable {
+    public var version: Int     // VoiceDiarization.currentVersion
+    public var app: String      // версия приложения
+    public var at: Date
+    public var reason: String
+    public init(version: Int = VoiceDiarization.currentVersion, app: String, at: Date, reason: String) {
+        self.version = version; self.app = app; self.at = at; self.reason = reason
+    }
+
+    /// Пробовать ли снова: обновилось приложение или формат диаризации, или модели переставили после неудачи.
+    public func allowsRetry(app current: String, modelsInstalledAt: Date?) -> Bool {
+        version != VoiceDiarization.currentVersion || app != current || (modelsInstalledAt.map { $0 > at } ?? false)
+    }
+}
+
 /// Отрезок с именем, которое получил его голос; nil — голос не привязался.
 public struct VoiceSpan: Equatable, Sendable {
     public var start: Double
@@ -127,10 +144,13 @@ public enum VoiceNaming {
                 if pool.count == 1, !deliberate.isEmpty || others <= maxOtherShareForBackground {
                     result.name = pool[0]
                     result.reason = deliberate.isEmpty ? .background : .mic
-                } else if pool.count != 1 {
-                    // спорят несколько, или по микрофонам не видно никого: решает метка Zoom, если она есть.
-                    // Не видно никого — тогда кандидаты все, чей микрофон не известен достаточно, чтобы их исключить.
-                    let open = pool.isEmpty ? people.filter { shares[$0] == nil } : Set(pool)
+                } else {
+                    // Спорят несколько, по микрофонам не видно никого или единственный кандидат фоновый, но голос похож
+                    // на склейку с кем-то ещё: решает метка Zoom, если она есть. Не видно никого — кандидаты все, чей
+                    // микрофон не известен достаточно, чтобы их исключить. Склейка — фоновый и те, у кого доля выше порога.
+                    let suspects = shares.filter { !background.contains($0.key) && $0.value > maxOtherShareForBackground }.keys
+                    let open = pool.isEmpty ? people.filter { shares[$0] == nil }
+                        : pool.count == 1 ? Set(pool).union(suspects) : Set(pool)
                     let labelled = labels.values.reduce(0, +)
                     if labelled >= minLabelCoverage * speech,
                        let best = labels.filter({ open.contains($0.key) }).max(by: { ($0.value, $1.key) < ($1.value, $0.key) }),

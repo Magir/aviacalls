@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import AviaCallsCore
 
@@ -79,6 +80,19 @@ private func w(_ start: Double, _ text: String, len: Double = 0.4) -> Word { Wor
         let names = VoiceNaming.names([seg(310, 370, 0), seg(500, 540, 0)], timeline: t, myName: "Ivan", end: 1200)
         #expect(names[0]?.shares["Ann"] == 0.6)
         #expect(names[0]?.name == nil)
+    }
+
+    /// Тот же голос под подозрением склейки, но метка Zoom почти всё время на Dan (или на Ann): решает метка.
+    /// Метка на ком-то третьем имени не даёт: он не подозреваемый.
+    @Test func zoomLabelResolvesSuspectedBackgroundMerge() {
+        let t = [ev(0, .mic(name: "Dan", on: true)), ev(0, .mic(name: "Ann", on: false)), ev(0, .mic(name: "Cid", on: false)),
+                 ev(300, .mic(name: "Ann", on: true)), ev(400, .mic(name: "Ann", on: false))]
+        let segments = [seg(310, 370, 0), seg(500, 540, 0)]
+        for (label, expected) in [("Dan", "Dan"), ("Ann", "Ann"), ("Cid", nil)] as [(String, String?)] {
+            let names = VoiceNaming.names(segments, timeline: t + [ev(301, .speaker(label))], myName: "Ivan", end: 1200)
+            #expect(names[0]?.name == expected)
+            #expect(names[0]?.reason == (expected == nil ? nil : .label))
+        }
     }
 
     @Test func unknownMicStateIsNotEvidence() {
@@ -171,5 +185,38 @@ private func w(_ start: Double, _ text: String, len: Double = 0.4) -> Word { Wor
         let t = [ev(0, .mic(name: "Ann", on: true)), ev(0, .mic(name: "Bob", on: true))]
         #expect(run([w(5, "да")], t, [VoiceSpan(start: 5.6, end: 7, name: "Bob")]) == ["Bob"])
         #expect(run([w(5, "да")], t, [VoiceSpan(start: 6.5, end: 7, name: "Bob")]) == ["Ann / Bob"])
+    }
+}
+
+@Suite struct VoiceFailureTests {
+    private let at = Date(timeIntervalSince1970: 1_790_000_000)
+
+    @Test func sameCodeAndModelsDoNotRetry() {
+        let f = VoiceFailure(app: "0.12.0", at: at, reason: "код 1")
+        #expect(!f.allowsRetry(app: "0.12.0", modelsInstalledAt: at.addingTimeInterval(-60)))
+    }
+
+    @Test func newAppVersionRetries() {
+        #expect(VoiceFailure(app: "0.12.0", at: at, reason: "").allowsRetry(app: "0.12.1", modelsInstalledAt: nil))
+    }
+
+    @Test func newDiarizationFormatRetries() {
+        #expect(VoiceFailure(version: VoiceDiarization.currentVersion - 1, app: "1", at: at, reason: "").allowsRetry(app: "1", modelsInstalledAt: nil))
+    }
+
+    @Test func reinstalledModelsRetry() {
+        #expect(VoiceFailure(app: "1", at: at, reason: "").allowsRetry(app: "1", modelsInstalledAt: at.addingTimeInterval(60)))
+    }
+
+    @Test func storedNextToMeeting() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("aviacalls-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let store = MeetingStore(existing: dir)
+        #expect(store.loadVoiceFailure() == nil)
+        let f = VoiceFailure(app: "1", at: at, reason: "таймаут")
+        try store.save(voiceFailure: f)
+        #expect(store.loadVoiceFailure() == f)
+        store.removeVoiceFailure()
+        #expect(store.loadVoiceFailure() == nil)
     }
 }

@@ -58,23 +58,33 @@ enum Pipeline {
 
     /// Голоса дорожки Zoom с именами. Диаризация идёт один раз, результат лежит в voices.json; имена раздаются
     /// при каждой сборке. Нет моделей, диаризация упала или не уложилась во время — пусто, подпись как раньше.
+    /// Неудача запоминается в voices.failed.json: следующая сборка не тратит на неё минуты, пока не обновятся код или модели.
     private static func voiceSpans(dir: URL, store: MeetingStore, timeline: [TimedEvent], myName: String, end: Double) async throws -> [VoiceSpan] {
         var voices = store.loadVoices()
-        if voices == nil, VoiceModel.isInstalled, FileManager.default.fileExists(atPath: store.audioURL("zoom").path) {
+        let app = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+        let failed = store.loadVoiceFailure().map { !$0.allowsRetry(app: app, modelsInstalledAt: VoiceModel.package.installedAt) } ?? false
+        if voices == nil, failed {
+            NSLog("Pipeline: диаризация этой встречи уже не удалась (voices.failed.json), подпись только по микрофонам")
+        } else if voices == nil, VoiceModel.isInstalled, FileManager.default.fileExists(atPath: store.audioURL("zoom").path) {
             let duration = (try? AVAudioFile(forReading: store.audioURL("zoom"))).map { Double($0.length) / $0.processingFormat.sampleRate } ?? 0
             do {
                 try await VoiceProcess.run(dir: dir, timeout: max(600, duration))
                 voices = store.loadVoices()
+                store.removeVoiceFailure()
             } catch {
-                try Task.checkCancellation()   // расшифровку остановили: транскрипт без голосов не пишем
+                try Task.checkCancellation()   // расшифровку остановили: транскрипт без голосов не пишем, и это не неудача
                 NSLog("Pipeline: диаризация не удалась, подпись только по микрофонам: %@", "\(error)")
+                try? store.save(voiceFailure: VoiceFailure(app: app, at: Date(), reason: error.localizedDescription))
             }
         }
         guard let voices, !voices.segments.isEmpty else { return [] }
         let names = VoiceNaming.names(voices.segments, timeline: timeline, myName: myName, end: end)
+        // в системный лог — без имён: участники обозначены номерами по алфавиту
+        let people = Set(names.values.flatMap { Array($0.shares.keys) + Array($0.labels.keys) + ($0.name.map { [$0] } ?? []) }).sorted()
+        func id(_ name: String) -> String { people.firstIndex(of: name).map { "участник \($0 + 1)" } ?? "участник ?" }
         for (voice, r) in names.sorted(by: { $0.key < $1.key }) {
-            let shares = r.shares.filter { $0.value >= 0.5 }.sorted { $0.value > $1.value }.map { String(format: "%@ %.2f", $0.key, $0.value) }
-            NSLog("Pipeline: голос %d: %.0f с, %@ (%@); доли: %@", voice, r.speech, r.name ?? "без имени", r.reason?.rawValue ?? "-",
+            let shares = r.shares.filter { $0.value >= 0.5 }.sorted { $0.value > $1.value }.map { String(format: "%@ %.2f", id($0.key), $0.value) }
+            NSLog("Pipeline: голос %d: %.0f с, %@ (%@); доли: %@", voice, r.speech, r.name.map(id) ?? "без имени", r.reason?.rawValue ?? "-",
                   shares.joined(separator: ", "))
         }
         return VoiceNaming.spans(voices.segments, names: names)
