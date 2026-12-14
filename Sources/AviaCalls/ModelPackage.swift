@@ -21,6 +21,8 @@ struct ModelPackage: Sendable {
 
     /// Метка ставится, только когда все файлы скачаны и суммы сошлись.
     var isInstalled: Bool { FileManager.default.fileExists(atPath: marker.path) }
+    /// Когда модель поставили: по этой дате диаризация, упавшая раньше, пробует снова.
+    var installedAt: Date? { (try? FileManager.default.attributesOfItem(atPath: marker.path))?[.modificationDate] as? Date }
 
     /// `progress`: доля скачанных байт 0…1.
     func install(progress: @escaping @Sendable (Double) -> Void) async throws {
