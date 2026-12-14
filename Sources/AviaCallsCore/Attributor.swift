@@ -50,7 +50,10 @@ public enum Attributor {
         }
     }
 
-    public static func attribute(mic: [Word], zoom: [Word], timeline: [TimedEvent], myName: String) -> [Utterance] {
+    /// `voices` — отрезки голосов дорожки Zoom с именами (VoiceNaming). Голос решает там, где микрофоны не решают:
+    /// открыто несколько, открыт только фоновый или не открыт никто. Один открытый не фоновый микрофон главнее голоса.
+    public static func attribute(mic: [Word], zoom: [Word], timeline: [TimedEvent], myName: String,
+                                 voices: [VoiceSpan] = []) -> [Utterance] {
         let events = timeline.enumerated().map { i, e -> (Int, TimedEvent) in
             switch e.event {
             case .mic(_, on: .some(true)), .myMic(on: true): return (i, TimedEvent(t: e.t - unmuteLead, event: e.event))
@@ -69,6 +72,7 @@ public enum Attributor {
         let background = backgroundMics(timeline, until: (mic + zoom).map(\.end).max() ?? 0, excluding: myName)
         var theirs: [(Word, String)] = []
         replay = Replay(events: events)
+        let voiceIndex = VoiceIndex(voices)
         var prev: (speaker: String, end: Double)?
         for word in zoom.sorted(by: { $0.start < $1.start }) {
             replay.advance(to: (word.start + word.end) / 2)
@@ -76,12 +80,21 @@ public enum Attributor {
             let continuing = prev.flatMap { word.start - $0.end <= continuityGap ? $0.speaker : nil }
             // метка говорящего от самого Zoom; на себя не смотрим — своего голоса в дорожке Zoom нет
             let active = replay.speaker == myName ? nil : replay.speaker
+            // Голос по диаризации. Не верим ему, если микрофон этого человека сейчас точно выключен или его нет на встрече:
+            // привязка голоса — статистика за всю встречу, а микрофон — факт этого момента.
+            let voice = voiceIndex.name(word).flatMap { n -> String? in
+                guard n != myName, let mic = replay.mics[n], mic != .off else { return nil }
+                return n
+            }
             let speaker: String
-            if on.count == 1 {
+            if on.count == 1, !background.contains(on[0]) || voice == nil {
                 speaker = on[0]
+            } else if on.count == 1, let voice {
+                // открыт только фоновый микрофон, а голос чужой: тот, чей микрофон неизвестен, или сам фоновый
+                speaker = voice
             } else if on.count > 1 {
                 // ponytail: продолжающий фразу остаётся говорящим; реплику-вставку второго человека
-                // так можно приписать первому. Лечится подписью по голосу на этапе 2.
+                // так можно приписать первому. Поэтому голос из диаризации, если он есть, идёт раньше продолжающего.
                 // Фоновый микрофон уступает тем, кто включил свой, чтобы сказать: раз микрофон включили, значит, говорят.
                 // Это догадка, а не факт: владелец фонового микрофона тоже говорит, например спрашивает посреди чужого
                 // рассказа, и по микрофонам этого не отличить. Поэтому имя с «?», как у неизвестного состояния микрофона.
@@ -89,6 +102,7 @@ public enum Attributor {
                 let deliberate = on.filter { !background.contains($0) }
                 // продолжающий может быть подписан догадкой («Ann?»): в списке открытых он без «?»
                 speaker = active.flatMap { on.contains($0) ? $0 : nil }
+                    ?? voice
                     ?? continuing.flatMap { on.contains($0.hasSuffix("?") ? String($0.dropLast()) : $0) ? $0 : nil }
                     ?? (deliberate.isEmpty || deliberate.count == on.count
                         ? on.joined(separator: " / ") : deliberate.map { $0 + "?" }.joined(separator: " / "))
@@ -97,7 +111,7 @@ public enum Attributor {
                 speaker = active
             } else {
                 let unknown = replay.names(.unknown, excluding: myName)
-                speaker = continuing ?? (unknown.isEmpty ? unknownSpeaker : unknown.map { $0 + "?" }.joined(separator: " / "))
+                speaker = voice ?? continuing ?? (unknown.isEmpty ? unknownSpeaker : unknown.map { $0 + "?" }.joined(separator: " / "))
             }
             theirs.append((word, speaker))
             prev = (speaker, word.end)
