@@ -43,15 +43,41 @@ enum Pipeline {
                 UserDefaults.standard.set(inferred, forKey: "myName")
             }
         }
-        let utterances = Attributor.attribute(mic: audible(words.mic, "mic", offset: info.micOffset, store),
-                                              zoom: audible(words.zoom, "zoom", offset: info.zoomOffset, store),
-                                              timeline: timeline, myName: me ?? "Я")
+        let zoom = audible(words.zoom, "zoom", offset: info.zoomOffset, store)
+        let mic = audible(words.mic, "mic", offset: info.micOffset, store)
+        let voices = try await voiceSpans(dir: dir, store: store, timeline: timeline, myName: me ?? "Я",
+                                      end: (mic + zoom).map(\.end).max() ?? 0)
+        let utterances = Attributor.attribute(mic: mic, zoom: zoom, timeline: timeline, myName: me ?? "Я", voices: voices)
         let transcript = TranscriptRenderer.document(title: info.title ?? "Встреча", start: info.start, participants: info.participants,
                                                        utterances: utterances, screenshots: store.loadScreenshots())
         try TranscriptCorrection.saveSpeakers(transcript.speakers, source: transcript.text, in: dir)
         try store.save(transcript: transcript.text)
         for name in ["mic", "zoom"] { compress(dir.appendingPathComponent("\(name).caf")) }
         _ = try? await mix(dir: dir)
+    }
+
+    /// Голоса дорожки Zoom с именами. Диаризация идёт один раз, результат лежит в voices.json; имена раздаются
+    /// при каждой сборке. Нет моделей, диаризация упала или не уложилась во время — пусто, подпись как раньше.
+    private static func voiceSpans(dir: URL, store: MeetingStore, timeline: [TimedEvent], myName: String, end: Double) async throws -> [VoiceSpan] {
+        var voices = store.loadVoices()
+        if voices == nil, VoiceModel.isInstalled, FileManager.default.fileExists(atPath: store.audioURL("zoom").path) {
+            let duration = (try? AVAudioFile(forReading: store.audioURL("zoom"))).map { Double($0.length) / $0.processingFormat.sampleRate } ?? 0
+            do {
+                try await VoiceProcess.run(dir: dir, timeout: max(600, duration))
+                voices = store.loadVoices()
+            } catch {
+                try Task.checkCancellation()   // расшифровку остановили: транскрипт без голосов не пишем
+                NSLog("Pipeline: диаризация не удалась, подпись только по микрофонам: %@", "\(error)")
+            }
+        }
+        guard let voices, !voices.segments.isEmpty else { return [] }
+        let names = VoiceNaming.names(voices.segments, timeline: timeline, myName: myName, end: end)
+        for (voice, r) in names.sorted(by: { $0.key < $1.key }) {
+            let shares = r.shares.filter { $0.value >= 0.5 }.sorted { $0.value > $1.value }.map { String(format: "%@ %.2f", $0.key, $0.value) }
+            NSLog("Pipeline: голос %d: %.0f с, %@ (%@); доли: %@", voice, r.speech, r.name ?? "без имени", r.reason?.rawValue ?? "-",
+                  shares.joined(separator: ", "))
+        }
+        return VoiceNaming.spans(voices.segments, names: names)
     }
 
     /// Копия транскрипта в папку из настройки: defaults write ru.magir.aviacalls transcriptExportDir "~/Vault/00-Inbox".

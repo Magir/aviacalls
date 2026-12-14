@@ -60,6 +60,53 @@ enum CLI {
         print("готово: \(dir)/transcript.md")
     }
 
+    /// Диаризация дорожки Zoom готовой встречи в voices.json. Так её запускает Pipeline — отдельным процессом, чтобы
+    /// падение или нехватка памяти в sherpa-onnx не роняли приложение. Ручки для подбора порогов:
+    /// --threshold 0.8 (внутри куска), --chunk 600 (секунд), --threads 4, --merge 0.5 или список через запятую
+    /// (склейка кусков), --apart (не склеивать голоса одного куска), --out префикс (писать <префикс>-<merge>.json
+    /// вместо voices.json в папке встречи).
+    static func diarize(dir: String, args: [String]) {
+        func value(_ flag: String) -> String? { args.firstIndex(of: flag).flatMap { args.dropFirst($0 + 1).first } }
+        if !VoiceModel.isInstalled {
+            print("ставлю модели голосов (\(VoiceModel.downloadSize))…")
+            let done = DispatchSemaphore(value: 0)
+            Task {
+                do { try await VoiceModel.package.install { _ in } } catch { fail("модели голосов не скачались: \(error.localizedDescription)") }
+                done.signal()
+            }
+            done.wait()
+        }
+        var settings = VoiceDiarizer.Settings()
+        if let x = value("--threshold").flatMap(Float.init) { settings.threshold = x }
+        if let x = value("--chunk").flatMap(Double.init) { settings.chunk = x }
+        if let x = value("--threads").flatMap(Int32.init) { settings.threads = x }
+        let merges = value("--merge").map { $0.split(separator: ",").compactMap { Double($0) } } ?? [settings.merge]
+        settings.merge = merges.first ?? settings.merge
+        settings.keepChunkVoicesApart = args.contains("--apart")
+        let folder = URL(fileURLWithPath: dir)
+        let store = MeetingStore(existing: folder)
+        let offset = (try? store.loadInfo())?.zoomOffset ?? 0
+        let started = Date()
+        do {
+            let (voices, stats, units) = try VoiceDiarizer(settings: settings).run(audio: store.audioURL("zoom"), offset: offset) {
+                FileHandle.standardError.write(Data("\($0)\n".utf8))
+            }
+            var usage = rusage()
+            getrusage(RUSAGE_SELF, &usage)
+            print(String(format: "длительность %.0f с, время %.0f с, пик памяти %.0f МБ, кусков %d, голосов в кусках %d, голосов %d",
+                         stats.duration, Date().timeIntervalSince(started), Double(usage.ru_maxrss) / 1_048_576,
+                         stats.chunks, stats.chunkVoices, stats.voices))
+            guard let out = value("--out") else { return try store.save(voices: voices) }
+            let enc = JSONEncoder()
+            enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+            for merge in merges {
+                let v = VoiceDiarizer.assemble(units, merge: merge, apart: settings.keepChunkVoicesApart, offset: offset)
+                try enc.encode(v).write(to: URL(fileURLWithPath: "\(out)-\(merge).json"), options: .atomic)
+                print("merge \(merge): голосов \(Set(v.segments.map(\.voice)).count)")
+            }
+        } catch { fail("диаризация не удалась: \(error)") }
+    }
+
     /// Показывает пробное уведомление и печатает, разрешены ли они. Запускать бинарник внутри .app.
     static func notifyTest() {
         let center = UNUserNotificationCenter.current()
