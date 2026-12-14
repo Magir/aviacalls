@@ -11,13 +11,17 @@ public enum ZoomTreeParser {
     static let personCells: Set<String> = ["ZMHCTableItemType_PANELIST", "ZMHCTableItemType_ATTENDEE"]
     /// Боты-записывалки сидят на встрече как участники: в списке и в расшифровке им делать нечего.
     static let botMarks = ["notetaker", "meeting notes", "fireflies", "read.ai", "otter.ai", "tl;dv"]
+    /// Кнопка вида в верхней панели: «Настройки просмотра, Докладчик». Строки из ru и en локализаций Zoom 7.2.5
+    /// (ключи `View Options` и `LN_Topbar_Menu_Speaker_181267`).
+    static let speakerViewButtons: Set<String> = ["настройки просмотра, докладчик", "view options, speaker"]
 
     public static func parse(window: AXNode, muteMenuTitle: String?) -> ZoomSnapshot {
         var title: String?
-        var tiles: [(name: String, mic: Bool?, speaking: Bool)] = []
+        var tiles: [(name: String, mic: Bool?, speaking: Bool, frame: CGRect?)] = []
         var rows: [(text: String, mic: Bool?)] = []
         var leaveButton = false
         var sharing = false
+        var speakerView = false
 
         func walk(_ n: AXNode) {
             if n.identifier == "MeetingTopBarInfoButton" { title = title ?? n.description; return }
@@ -25,7 +29,10 @@ public enum ZoomTreeParser {
             // при чужой демонстрации рядом с вкладкой «Экран (Имя)» стоит кнопка «Change screen»; строка не локализуется
             // ponytail: единственный известный признак, снят с 12 встреч; пропадёт из Zoom — перестанем снимать чужие показы
             if n.description == "Change screen" { sharing = true }
-            if n.role == "AXTabGroup", let d = n.description, let t = parseTile(d) { tiles.append(t); return }
+            if let d = n.description, speakerViewButtons.contains(norm(d)) { speakerView = true }
+            if n.role == "AXTabGroup", let d = n.description, let t = parseTile(d) {
+                tiles.append((t.name, t.mic, t.speaking, n.frame)); return
+            }
             if n.role == "AXRow", let r = parseRow(n) { rows.append(r); return }
             n.children.forEach(walk)
         }
@@ -67,7 +74,10 @@ public enum ZoomTreeParser {
         }
         return ZoomSnapshot(title: title, participants: order.compactMap { byName[$0] },
                             listOpen: !rows.isEmpty, myMicOn: muteMenuTitle.flatMap(micFromAction),
-                            activeSpeaker: tiles.first(where: \.speaking)?.name, leaveButton: leaveButton, sharing: sharing)
+                            activeSpeaker: tiles.first(where: \.speaking)?.name, leaveButton: leaveButton, sharing: sharing,
+                            speakerView: speakerView,
+                            tiles: tiles.compactMap { t in t.frame.map { SpeakerTile(name: t.name, frame: $0) } },
+                            windowFrame: window.frame)
     }
 
     static func isBlank(_ s: String) -> Bool { s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }

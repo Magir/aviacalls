@@ -56,6 +56,7 @@ final class RecorderController: ObservableObject {
     private let transcriber = Transcriber()
     private let gigaam = GigaAMTranscriber()
     private let screens = ScreenGrabber()
+    private let speakers = SpeakerWatcher()
     private var timer: Timer?
     private var store: MeetingStore?
     private var builder = TimelineBuilder(myName: nil)
@@ -92,6 +93,7 @@ final class RecorderController: ObservableObject {
         lastTranscriptionMode = transcription.mode
         lastLocalModel = transcription.localModel
         GigaAMModel.removeLeftovers()   // при запуске ничего не качается: хвост — от выхода посреди загрузки
+        speakers.onChange = { [weak self] e in self?.frameSpeaker(e) }
         transcription.onChange = { [weak self] in
             guard let self else { return }
             self.objectWillChange.send()
@@ -293,9 +295,15 @@ final class RecorderController: ObservableObject {
 
         let snapshot = ZoomTreeParser.parse(window: raw.window, muteMenuTitle: raw.muteMenuTitle)
         screens.sharing = snapshot.sharing
+        // своя демонстрация: окна встречи нет, AX читает плавающее окно с миниатюрами
+        let ownShare = raw.window.identifier != ZoomReader.meetingWindowID
+        speakers.context = SpeakerWatcher.Context(active: snapshot.sharing || snapshot.speakerView || ownShare,
+                                                  tiles: snapshot.tiles, windowFrame: snapshot.windowFrame,
+                                                  names: info.participants, myName: builder.myName)
         confirmIfNeeded(inMeeting: snapshot.inMeeting, now, info)
         let events = builder.ingest(snapshot, at: now.timeIntervalSince(info.start))
-        if events.contains(where: { if case .speaker(.some) = $0.event { return true } else { return false } }) { sawSpeaker = true }
+        // метка из самого AX; события по рамке на кадре сюда не считаются — снимок ниже как раз про режимы без метки
+        if snapshot.activeSpeaker != nil { sawSpeaker = true }
         // Zoom помечает говорящего на встречах от трёх человек. Если метки долго нет, сохраняем сырой снимок окна:
         // по нему видно, в каком режиме Zoom её не отдаёт (у коллеги на большой встрече не пришло ни одной метки)
         if !sawSpeaker, !dumpedNoSpeaker, info.participants.count >= 3, now.timeIntervalSince(info.start) >= Self.speakerMarkTimeout {
@@ -316,6 +324,14 @@ final class RecorderController: ObservableObject {
         self.info = info
         // meeting.json пишем по ходу, чтобы после падения встречу можно было восстановить через --transcribe
         do { try store.append(events); try store.save(info: info) } catch { problem = "Не пишется на диск: \(error.localizedDescription)" }
+    }
+
+    /// Говорящий сменился по рамке на кадре окна Zoom (сглаженный SpeakerWatcher). Метка из AX, если есть, важнее — решает builder.
+    private func frameSpeaker(_ e: TimedEvent) {
+        guard recording, let store, case .speaker(let name) = e.event else { return }
+        let events = builder.ingestFrameSpeaker(name, at: e.t)
+        guard !events.isEmpty else { return }
+        do { try store.append(events) } catch { problem = "Не пишется на диск: \(error.localizedDescription)" }
     }
 
     /// Встреча подтверждается участником, кнопкой выхода или минутой записи. Минута считается и без окна:
@@ -359,6 +375,7 @@ final class RecorderController: ObservableObject {
             dumpedNoSpeaker = false
             problem = nil
             audioProblem = nil
+            speakers.begin(start: now)   // кадры снимает, только если разрешена запись экрана
             if ScreenGrabber.allowed { screens.begin(dir: store.dir, start: now) } else if !askedScreenCapture {
                 askedScreenCapture = true
                 CGRequestScreenCaptureAccess()   // системный запрос, один раз за запуск
@@ -376,6 +393,8 @@ final class RecorderController: ObservableObject {
         recording = false
         let offsets = audio.stop()
         let shots = screens.end()
+        // recording уже false, и финальный speaker(nil) не пишется: после конца записи слов нет, метка там ни на что не влияет
+        speakers.end()
         // пустое окно до входа во встречу: короткую запись без участников выбрасываем, а не кладём в список.
         // С отладочными снимками оставляем — это материал для фикстуры
         guard confirmed || UserDefaults.standard.bool(forKey: "saveSnapshots") else {

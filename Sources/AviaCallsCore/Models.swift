@@ -9,11 +9,13 @@ public struct AXNode: Codable, Equatable, Sendable {
     public var description: String?
     public var value: String?
     public var children: [AXNode]
+    /// Положение и размер в точках экрана. Читаем только у окна и плиток участников: по ним ищем, вокруг кого рамка.
+    public var frame: CGRect?
 
     public init(role: String, roleDescription: String? = nil, identifier: String? = nil, title: String? = nil,
-                description: String? = nil, value: String? = nil, children: [AXNode] = []) {
+                description: String? = nil, value: String? = nil, children: [AXNode] = [], frame: CGRect? = nil) {
         self.role = role; self.roleDescription = roleDescription; self.identifier = identifier
-        self.title = title; self.description = description; self.value = value; self.children = children
+        self.title = title; self.description = description; self.value = value; self.children = children; self.frame = frame
     }
 }
 
@@ -39,10 +41,15 @@ public struct ZoomSnapshot: Equatable, Sendable {
     public var activeSpeaker: String?   // кого Zoom сейчас считает говорящим; nil — метки нет
     public var leaveButton: Bool        // кнопка «Выйти» есть только в идущей встрече
     public var sharing: Bool            // кто-то из участников показывает экран
+    public var speakerView: Bool        // вид «Докладчик»: метки говорящего в AX тогда нет, есть только рамка на кадре
+    public var tiles: [SpeakerTile]     // плитки, у которых AX отдал координаты
+    public var windowFrame: CGRect?     // окно, из которого снят снимок, в точках экрана
     public init(title: String?, participants: [Participant], listOpen: Bool, myMicOn: Bool?, activeSpeaker: String? = nil,
-                leaveButton: Bool = false, sharing: Bool = false) {
+                leaveButton: Bool = false, sharing: Bool = false, speakerView: Bool = false, tiles: [SpeakerTile] = [],
+                windowFrame: CGRect? = nil) {
         self.title = title; self.participants = participants; self.listOpen = listOpen; self.myMicOn = myMicOn
         self.activeSpeaker = activeSpeaker; self.leaveButton = leaveButton; self.sharing = sharing
+        self.speakerView = speakerView; self.tiles = tiles; self.windowFrame = windowFrame
     }
 
     /// Окно с идентификатором встречи бывает пустым ещё до входа в неё: название окна и меню микрофона

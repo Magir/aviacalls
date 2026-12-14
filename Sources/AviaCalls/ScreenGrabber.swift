@@ -54,7 +54,7 @@ final class ScreenGrabber {
         if forceDisplay || zoom.contains(where: { $0.title?.hasPrefix("zoom share") == true }), let display = content.displays.first {
             // показываю я: окна встречи нет, снимаем экран целиком
             filter = SCContentFilter(display: display, excludingWindows: [])
-        } else if sharing, let window = zoom.filter({ $0.title != "Zoom Workplace" && $0.frame.width > 400 }).max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }) {
+        } else if sharing, let window = Self.meetingWindow(zoom) {
             filter = SCContentFilter(desktopIndependentWindow: window)
         } else {
             shareSince = nil
@@ -79,6 +79,11 @@ final class ScreenGrabber {
         guard let data = NSBitmapImageRep(cgImage: image).representation(using: .jpeg, properties: [.compressionFactor: 0.7]),
               (try? data.write(to: url)) != nil else { return }
         saved.append(Screenshot(time: t, path: name))
+    }
+
+    /// Окно встречи среди окон Zoom: самое большое, кроме главного окна приложения.
+    static func meetingWindow(_ zoom: [SCWindow]) -> SCWindow? {
+        zoom.filter { $0.title != "Zoom Workplace" && $0.frame.width > 400 }.max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
     }
 
     /// Серая картинка 32×18 — на ней детектор сравнивает кадры.

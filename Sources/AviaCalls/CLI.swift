@@ -1,6 +1,7 @@
 import ApplicationServices
 import AviaCallsCore
 import Foundation
+import ImageIO
 import UserNotifications
 
 enum CLI {
@@ -91,6 +92,34 @@ enum CLI {
         let shots = MainActor.assumeIsolated { grabber.end() }
         print("папка: \(dir.path)\nсохранено кадров: \(shots.count)")
         for s in shots { print("  \(s.time.rounded()) с  \(s.path)") }
+    }
+
+    /// Ищет рамку говорящего на сохранённых кадрах встречи (`screens/`) и читает имя под ней — проверка без живой встречи.
+    /// Координат плиток в старых записях нет, поэтому работает запасной путь: имя по OCR.
+    static func speakerFrames(dir: String) {
+        let folder = URL(fileURLWithPath: dir)
+        let store = MeetingStore(existing: folder)
+        let info = try? store.loadInfo()
+        let names = info?.participants ?? []
+        let me = info?.myName ?? UserDefaults.standard.string(forKey: "myName")
+        let shots = (try? FileManager.default.contentsOfDirectory(at: folder.appendingPathComponent("screens"), includingPropertiesForKeys: nil)) ?? []
+        var framed = 0, named = 0
+        for url in shots.filter({ $0.pathExtension == "jpg" }).sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            guard let src = CGImageSourceCreateWithURL(url as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else { continue }
+            let started = Date()
+            let a = SpeakerWatcher.analyze(image, source: CGRect(x: 0, y: 0, width: image.width, height: image.height), tiles: [], names: names, myName: me)
+            let ms = Int(Date().timeIntervalSince(started) * 1000)
+            if !a.frames.isEmpty { framed += 1 }
+            let verdict: String
+            switch a.sight {
+            case .speaker(let n): verdict = n; named += 1
+            case .nobody: verdict = a.frames.isEmpty ? "рамки нет" : "владелец"
+            case .unknown: verdict = "не понял"
+            }
+            let rects = a.frames.map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))×\(Int($0.height))" }.joined(separator: "; ")
+            print("\(url.deletingPathExtension().lastPathComponent)  \(verdict)  [\(rects)]  OCR: \(a.lines.joined(separator: " | "))  \(ms) мс")
+        }
+        print("кадров: \(shots.count), с рамкой: \(framed), с именем: \(named)")
     }
 
     /// Тихо спрашивает ленту обновлений и печатает ответ. Запускать бинарник внутри релизной .app.

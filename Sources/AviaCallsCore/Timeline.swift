@@ -25,6 +25,8 @@ public struct TimelineBuilder {
     private var title: String?
     private var myMicOn: Bool?
     private var speaker: String?
+    private var axSpeaker: String?      // метка из AX — главный источник, пока она есть
+    private var frameSpeaker: String?   // рамка на кадре окна — когда метки в AX нет
     private var order: [String] = []
     private var present: [String: (mic: Bool?, lastSeen: Double)] = [:]
 
@@ -49,7 +51,8 @@ public struct TimelineBuilder {
             }
         }
 
-        if s.activeSpeaker != speaker { speaker = s.activeSpeaker; out.append(.speaker(speaker)) }
+        axSpeaker = s.activeSpeaker
+        if let e = speakerChange() { out.append(e) }
 
         let seen = Set(s.participants.map(\.name))
         for name in order where !seen.contains(name) {
@@ -66,5 +69,18 @@ public struct TimelineBuilder {
         }
         order.removeAll { present[$0] == nil }
         return out.map { TimedEvent(t: t, event: $0) }
+    }
+
+    /// Говорящий по рамке на кадре окна (уже сглаженный, см. SpeakerFrameTracker). Метка из AX, если она есть, важнее.
+    public mutating func ingestFrameSpeaker(_ name: String?, at t: Double) -> [TimedEvent] {
+        frameSpeaker = name
+        return speakerChange().map { [TimedEvent(t: t, event: $0)] } ?? []
+    }
+
+    private mutating func speakerChange() -> TimelineEvent? {
+        let new = axSpeaker ?? frameSpeaker
+        guard new != speaker else { return nil }
+        speaker = new
+        return .speaker(new)
     }
 }
