@@ -115,8 +115,22 @@ final class ZoomReader {
         if depth < 14, !(role == "AXButton" && parentRole == "AXButton"), values.count > 6, let kids = values[6] as? [AXUIElement] {
             children = kids.map { node($0, depth: depth + 1, parentRole: role) }
         }
+        // координаты нужны только окну и плиткам: по ним ищем, вокруг чьей плитки зелёная рамка
+        let frame = depth == 0 || role == "AXTabGroup" ? Self.frame(el) : nil
         return AXNode(role: role, roleDescription: string(1), identifier: string(2), title: string(3),
-                      description: string(4), value: string(5), children: children)
+                      description: string(4), value: string(5), children: children, frame: frame)
+    }
+
+    /// Положение и размер элемента в точках экрана, начало — левый верхний угол главного экрана (как у SCWindow.frame).
+    private static func frame(_ el: AXUIElement) -> CGRect? {
+        var raw: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(el, [kAXPositionAttribute, kAXSizeAttribute] as CFArray, [], &raw) == .success,
+              let values = raw as? [AnyObject], values.count == 2,
+              CFGetTypeID(values[0]) == AXValueGetTypeID(), CFGetTypeID(values[1]) == AXValueGetTypeID() else { return nil }
+        var origin = CGPoint.zero, size = CGSize.zero
+        guard AXValueGetValue(values[0] as! AXValue, .cgPoint, &origin), AXValueGetValue(values[1] as! AXValue, .cgSize, &size),
+              size.width > 0, size.height > 0 else { return nil }
+        return CGRect(origin: origin, size: size)
     }
 
     /// Название пункта меню «Выключить звук / Включить звук» — свой микрофон. Меню видно всегда, панель кнопок прячется.
