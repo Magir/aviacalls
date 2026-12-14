@@ -39,6 +39,8 @@ final class RecorderController: ObservableObject {
     }
     @Published private(set) var models: [LocalModel: ModelState] =
         Dictionary(uniqueKeysWithValues: LocalModel.allCases.map { ($0, $0.isInstalled ? .ready : .missing) })
+    /// Модели различения голосов в дорожке Zoom; без них подпись только по микрофонам.
+    @Published private(set) var voiceModel: ModelState = VoiceModel.isInstalled ? .ready : .missing
     /// Состояние выбранной модели: по нему меню и окно «Встречи» зовут её поставить.
     var model: ModelState { models[transcription.localModel] ?? .missing }
     /// Растёт, когда на диске что-то поменялось: окно встреч по нему перечитывает список.
@@ -92,6 +94,7 @@ final class RecorderController: ObservableObject {
         lastTranscriptionMode = transcription.mode
         lastLocalModel = transcription.localModel
         GigaAMModel.removeLeftovers()   // при запуске ничего не качается: хвост — от выхода посреди загрузки
+        VoiceModel.package.removeLeftovers()
         transcription.onChange = { [weak self] in
             guard let self else { return }
             self.objectWillChange.send()
@@ -214,6 +217,36 @@ final class RecorderController: ObservableObject {
             Task { await localTranscriber(m).unload() }
         } catch {
             problem = "Модель не удалилась: \(error.localizedDescription)"
+        }
+    }
+
+    /// Ставит модели голосов. Встречи, расшифрованные до этого, не пересобираются: голоса появятся в новых.
+    func installVoiceModel() {
+        guard voiceModel == .missing || { if case .failed = voiceModel { return true } else { return false } }() else { return }
+        voiceModel = .downloading(0)
+        Task {
+            do {
+                try await VoiceModel.package.install { [weak self] fraction in
+                    Task { @MainActor in
+                        guard let self, case .downloading = self.voiceModel else { return }
+                        self.voiceModel = fraction < 1 ? .downloading((fraction * 100).rounded(.down) / 100) : .preparing
+                    }
+                }
+                voiceModel = .ready
+            } catch {
+                voiceModel = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    /// Пока идёт расшифровка, не трогаем: диаризация читает файлы моделей.
+    func removeVoiceModel() {
+        guard voiceModel == .ready, jobs == 0 else { return }
+        do {
+            try VoiceModel.package.remove()
+            voiceModel = .missing
+        } catch {
+            problem = "Модели голосов не удалились: \(error.localizedDescription)"
         }
     }
 

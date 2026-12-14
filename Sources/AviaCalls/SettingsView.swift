@@ -96,6 +96,7 @@ struct SettingsView: View {
             }
 
             ModelSection(recorder: recorder)
+            VoiceSection(recorder: recorder)
 
             Section("API-ключ OpenRouter") {
                 Text("Один ключ для расшифровки через OpenRouter и для обработки текста. Запросы оплачиваются с твоего счёта OpenRouter.")
@@ -303,6 +304,45 @@ private struct ModelSection: View {
         Section("Модели распознавания на Mac") {
             ForEach(LocalModel.allCases, id: \.self) { ModelRow(model: $0, recorder: recorder) }
             Text("Whisper понимает 99 языков. GigaAM v4 — русский и английский. Без выбранной модели встречи в режиме «На Mac» записываются и ждут установки.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Модели различения голосов. Отдельный View по той же причине, что ModelSection.
+private struct VoiceSection: View {
+    @ObservedObject var recorder: RecorderController
+    private let title = "Модели голосов, \(VoiceModel.downloadSize)"
+
+    var body: some View {
+        Section("Различение голосов") {
+            switch recorder.voiceModel {
+            case .ready:
+                HStack {
+                    Text(title)
+                    Spacer()
+                    Label("Установлены", systemImage: "checkmark.circle").foregroundStyle(.secondary)
+                    Button("Удалить", role: .destructive) { recorder.removeVoiceModel() }
+                        .disabled(recorder.jobs > 0)
+                        .help(recorder.jobs > 0 ? "Дождись конца расшифровки" : "Освободит \(VoiceModel.downloadSize) на диске")
+                }
+            case .missing:
+                HStack {
+                    Text(title)
+                    Spacer()
+                    Label("Не установлены", systemImage: "arrow.down.circle").foregroundStyle(.secondary)
+                    Button("Установить (\(VoiceModel.downloadSize))") { recorder.installVoiceModel() }
+                }
+            case .downloading(let fraction):
+                ProgressView(value: fraction) { Text("Модели голосов: качаю, \(Int(fraction * 100))%") }
+            case .preparing:
+                HStack { ProgressView().controlSize(.small); Text("Модели голосов: готовлю к работе") }
+            case .failed(let message):
+                Text("Модели голосов не установились: \(message)").foregroundStyle(.red).textSelection(.enabled)
+                Button("Повторить установку") { recorder.installVoiceModel() }
+            }
+            Text("После расшифровки приложение разбивает дорожку Zoom на голоса и узнаёт, чей голос, по тому, у кого был открыт микрофон, пока он звучал. Так различаются люди, которые не выключают микрофон, и говорящие в режиме «Докладчик» с демонстрацией экрана. Работает на Mac, около 5 минут на час записи; файлы голосов хранятся в папке встречи (voices.json). Модели: pyannote segmentation 3.0 (MIT) и WeSpeaker ResNet34 на VoxCeleb (CC BY 4.0).")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
