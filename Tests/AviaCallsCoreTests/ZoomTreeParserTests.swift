@@ -144,4 +144,26 @@ func loadRaw(_ name: String) throws -> ZoomRawSnapshot {
         #expect(s.sharing)
         #expect(!parse([tile("Ann, Звук компьютера включен, Video on")]).sharing)
     }
+
+    @Test func speakerViewAndTileFrames() {
+        let ann = AXNode(role: "AXTabGroup", description: "Ann Lee, Звук компьютера включен, Video on",
+                         frame: CGRect(x: 300, y: 130, width: 170, height: 96))
+        let bob = tile("Bob Ray, Звук компьютера выключен, Video on")   // координат AX не отдал
+        let s = ZoomTreeParser.parse(window: AXNode(role: "AXWindow", identifier: "zm.meeting.window.main",
+                                                    children: [ann, bob, AXNode(role: "AXButton", description: "Настройки просмотра, Докладчик")],
+                                                    frame: CGRect(x: 100, y: 50, width: 1440, height: 900)), muteMenuTitle: nil)
+        #expect(s.speakerView)
+        #expect(s.tiles == [SpeakerTile(name: "Ann Lee", frame: CGRect(x: 300, y: 130, width: 170, height: 96))])
+        #expect(s.windowFrame == CGRect(x: 100, y: 50, width: 1440, height: 900))
+        #expect(parse([AXNode(role: "AXButton", description: "View options, Speaker")]).speakerView)
+        #expect(!parse([AXNode(role: "AXButton", description: "Настройки просмотра, Галерея")]).speakerView)
+    }
+
+    @Test func oldSnapshotsWithoutFramesStillLoad() throws {
+        let raw = try loadRaw("host-panel-closed")
+        #expect(raw.window.frame == nil)
+        let s = ZoomTreeParser.parse(window: raw.window, muteMenuTitle: raw.muteMenuTitle)
+        #expect(s.tiles.isEmpty)
+        #expect(!s.participants.isEmpty)
+    }
 }

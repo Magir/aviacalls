@@ -72,6 +72,24 @@ private func snap(_ ps: [(String, Bool?)], title: String? = nil, listOpen: Bool 
         #expect(b.ingest(speaking(nil), at: 3).map(\.event) == [.speaker(nil)])
     }
 
+    @Test func frameSpeakerFillsInWhenAXHasNoMark() {
+        var b = TimelineBuilder(myName: nil)
+        func speaking(_ name: String?) -> ZoomSnapshot {
+            ZoomSnapshot(title: nil, participants: [Participant(name: "Ann", micOn: true, isMe: false), Participant(name: "Bob", micOn: true, isMe: false)],
+                         listOpen: false, myMicOn: nil, activeSpeaker: name)
+        }
+        _ = b.ingest(speaking(nil), at: 0)
+        #expect(b.ingestFrameSpeaker("Ann", at: 1) == [TimedEvent(t: 1, event: .speaker("Ann"))])
+        // снимки AX без метки рамку не перебивают
+        #expect(b.ingest(speaking(nil), at: 1.3).isEmpty)
+        #expect(b.ingestFrameSpeaker("Ann", at: 1.5).isEmpty)
+        // метка из AX важнее рамки, пока она есть
+        #expect(b.ingest(speaking("Bob"), at: 2).map(\.event) == [.speaker("Bob")])
+        #expect(b.ingestFrameSpeaker("Ann", at: 2.5).isEmpty)
+        #expect(b.ingest(speaking(nil), at: 3).map(\.event) == [.speaker("Ann")])
+        #expect(b.ingestFrameSpeaker(nil, at: 4) == [TimedEvent(t: 4, event: .speaker(nil))])
+    }
+
     @Test func rememberedNameSurvivesClosedPanel() {
         var b = TimelineBuilder(myName: "Ivan")
         #expect(b.ingest(snap([("Ivan", true)]), at: 0).map(\.event) == [.joined("Ivan"), .mic(name: "Ivan", on: true)])
