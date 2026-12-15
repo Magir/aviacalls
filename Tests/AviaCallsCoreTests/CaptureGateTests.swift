@@ -30,6 +30,14 @@ import Testing
         #expect(gate.tap && !gate.mic)
     }
 
+    /// Zoom открыл ввод, а вывод ещё нет: tap не ставим, иначе он будет ждать процессов Zoom со звуком.
+    @Test func inputAloneOpensOnlyMic() {
+        var gate = CaptureGate()
+        let changed = gate.update(.init(input: true, output: false))
+        #expect(changed)
+        #expect(gate.mic && !gate.tap)
+    }
+
     /// Ввод Zoom закрылся: микрофон отпускаем и снова открываем вслед за Zoom; tap держим всю встречу.
     @Test func micFollowsZoomInputTapStays() {
         var gate = CaptureGate()
