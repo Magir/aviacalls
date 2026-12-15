@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreAudio
+import os
 
 /// Микрофон. Когда звук идёт через встроенные динамики, включает системное эхоподавление,
 /// чтобы голоса собеседников не попадали в дорожку пользователя. С наушниками оно не нужно
@@ -22,7 +23,10 @@ final class MicCapture {
         queue.sync {
             running = true
             // переключили вывод с наушников на динамики или обратно — пересматриваем, нужно ли эхоподавление
-            let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.restart() }
+            let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                RecorderController.log.notice("сменилось устройство вывода: перезапускаю микрофон")   // тоже мимо CaptureGate
+                self?.restart()
+            }
             outputListener = block
             AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &Self.outputAddress, queue, block)
             restart()

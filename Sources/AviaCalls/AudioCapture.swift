@@ -16,14 +16,18 @@ final class AudioCapture {
 
     /// Пошёл ли звук Zoom. false через 15 секунд после открытия tap — скорее всего, нет разрешения на захват звука.
     var zoomAlive: Bool { zoomWriter?.alive ?? false }
-    var micAlive: Bool { micWriter?.alive ?? false }
-    /// Сколько секунд захват открыт, а звука в дорожке нет; nil — захват закрыт или звука ещё не было.
-    func zoomIdle(_ now: Date) -> Double? { idle(zoomWriter, since: zoomSince, now) }
-    func micIdle(_ now: Date) -> Double? { idle(micWriter, since: micSince, now) }
+    /// Дорожки для AudioAlarm.
+    func zoomTrack(_ now: Date) -> AudioAlarm.Track { track(zoomWriter, since: zoomSince, now) }
+    func micTrack(_ now: Date) -> AudioAlarm.Track { track(micWriter, since: micSince, now) }
+    /// Смещения дорожек от начала записи, как только они известны; nil — звука в дорожке ещё не было.
+    var offsets: (mic: Double?, zoom: Double?) { (micWriter?.firstSound, zoomWriter?.firstSound) }
 
-    private func idle(_ writer: TrackWriter?, since: Date?, _ now: Date) -> Double? {
-        guard let since, let last = writer?.lastWritten else { return nil }
-        return now.timeIntervalSince(max(last, since))   // после паузы микрофона считаем от возобновления
+    private func track(_ writer: TrackWriter?, since: Date?, _ now: Date) -> AudioAlarm.Track {
+        let last = writer?.lastWritten
+        // после паузы микрофона простой считаем от возобновления
+        let idle = since.flatMap { since in last.map { now.timeIntervalSince(max($0, since)) } }
+        let writing = since.flatMap { since in last.map { $0 >= since } } ?? false
+        return AudioAlarm.Track(open: since.map { now.timeIntervalSince($0) }, alive: writer?.alive ?? false, idle: idle, writing: writing)
     }
 
     /// Готовит дорожки. Звук пойдёт в них после follow(), когда звук запустит сам Zoom: момент первого звука

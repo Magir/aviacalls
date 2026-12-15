@@ -13,7 +13,7 @@ import Testing
         #expect(!gate.mic && !gate.tap)
     }
 
-    @Test func opensBothWhenZoomStartsInput() {
+    @Test func opensBothWhenZoomStartsInputAndOutput() {
         var gate = CaptureGate()
         let opened = gate.update(Self.speaking)
         #expect(opened)

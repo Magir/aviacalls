@@ -1,6 +1,7 @@
 import AVFoundation
 import AviaCallsCore
 import CoreAudio
+import os
 
 /// Забирает звук, который проигрывает Zoom, через Core Audio process tap (macOS 14.4+).
 final class ZoomTap {
@@ -20,8 +21,12 @@ final class ZoomTap {
     func start() {
         queue.sync {
             running = true
-            // сменили устройство вывода (подключили наушники) — агрегат привязан к старому, пересобираем
-            let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.reopen() }
+            // сменили устройство вывода (подключили наушники) — агрегат привязан к старому, пересобираем.
+            // Это мимо CaptureGate: tap встаёт, не дожидаясь звука Zoom, — пишем в лог, чтобы было видно при разборе
+            let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                RecorderController.log.notice("сменилось устройство вывода: пересоздаю tap Zoom")
+                self?.reopen()
+            }
             listener = block
             AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &outputAddress, queue, block)
             reopen()
@@ -118,7 +123,7 @@ final class ZoomTap {
 final class ZoomAudioWatcher {
     private var bundles: [AudioObjectID: String] = [:]   // bundle ID объекта процесса не меняется: читаем раз на объект
 
-    /// nil — CoreAudio не ответил, состояние неизвестно.
+    /// nil — CoreAudio не ответил, состояние неизвестно: гейт тогда остаётся как был, а не закрывает микрофон зря.
     func state() -> CaptureGate.Zoom? {
         var addr = address(kAudioHardwarePropertyProcessObjectList)
         var size: UInt32 = 0
@@ -131,8 +136,10 @@ final class ZoomAudioWatcher {
         var zoom = CaptureGate.Zoom(input: false, output: false)
         for id in ids where bundle(id)?.hasPrefix("us.zoom") == true {
             var input: UInt32 = 0, output: UInt32 = 0
-            if (try? read(id, kAudioProcessPropertyIsRunningInput, &input)) != nil, input != 0 { zoom.input = true }
-            if (try? read(id, kAudioProcessPropertyIsRunningOutput, &output)) != nil, output != 0 { zoom.output = true }
+            guard (try? read(id, kAudioProcessPropertyIsRunningInput, &input)) != nil,
+                  (try? read(id, kAudioProcessPropertyIsRunningOutput, &output)) != nil else { return nil }
+            if input != 0 { zoom.input = true }
+            if output != 0 { zoom.output = true }
         }
         return zoom
     }

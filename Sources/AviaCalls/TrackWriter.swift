@@ -21,6 +21,8 @@ final class TrackWriter {
     }
 
     var alive: Bool { queue.sync { offset != nil } }
+    /// Секунды от начала записи до первого звука дорожки; nil — звука ещё не было.
+    var firstSound: Double? { queue.sync { offset } }
     /// Когда в файл последний раз что-то записалось; nil — ещё ни разу.
     var lastWritten: Date? { queue.sync { lastWrite } }
 
