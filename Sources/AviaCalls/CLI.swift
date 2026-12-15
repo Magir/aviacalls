@@ -23,6 +23,8 @@ enum CLI {
         try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let audio = AudioCapture()
         do { try audio.start(dir: dir, at: Date()) } catch { fail("захват не стартовал: \(error)") }
+        // ручная проверка: звука Zoom не ждём, открываем сразу. Не запускать перед входом в звонок Zoom — повесит его на «Соединении»
+        audio.follow(CaptureGate.Zoom(input: true, output: true), at: Date())
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
         let alive = audio.zoomAlive
         let offsets = audio.stop()

@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## Захват звука
+
+Микрофон и tap на Zoom открываются только вслед за звуком самого Zoom (`CaptureGate`, `AudioCapture.follow`), не по появлению окна встречи. Открытые раньше Zoom, они не дают coreaudiod запустить ввод Zoom (`server failed to start, Error: 0x3C` каждые 14 с), и Zoom висит на «Соединении», пока AviaCalls их не отпустит (с AirPods, macOS 26). То же касается `--record-test`: не запускать его перед входом в звонок.
+
 ## Changelog
 
 `CHANGELOG.md` ведётся по [Keep a Changelog 1.0.0](https://keepachangelog.com/en/1.0.0/).
