@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-17
+
 ### Fixed
 
 - При переходе между сессионными залами Zoom приложение больше не перезапускает микрофон, и твои первые слова в новом зале попадают в запись.
@@ -196,7 +198,8 @@
 - Уведомления о начале и конце записи, готовой расшифровке и сбоях; иконка мигает во время записи и показывает проблему.
 - Установка одной командой через `install.sh`.
 
-[Unreleased]: https://github.com/Magir/aviacalls/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/Magir/aviacalls/compare/v0.13.1...HEAD
+[0.13.1]: https://github.com/Magir/aviacalls/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/Magir/aviacalls/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/Magir/aviacalls/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/Magir/aviacalls/compare/v0.11.0...v0.12.0
