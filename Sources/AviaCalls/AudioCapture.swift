@@ -43,7 +43,7 @@ final class AudioCapture {
     @discardableResult
     func follow(_ zoomAudio: CaptureGate.Zoom, at now: Date) -> [String] {
         let old = gate
-        guard zoom != nil, gate.update(zoomAudio) else { return [] }
+        guard zoom != nil, gate.update(zoomAudio, at: now) else { return [] }
         var changes: [String] = []
         // порядок важен: эхоподавление при старте перестраивает аудиоустройства, и уже запущенный tap замолкает
         if gate.tap && !old.tap {

@@ -19,20 +19,34 @@ public struct CaptureGate: Equatable, Sendable {
         }
     }
 
+    /// Сколько секунд держим микрофон, когда Zoom закрыл свой ввод. При переходе между сессионными залами Zoom закрывает
+    /// его на 1,5–2,8 с, а наш микрофон перезапускается до 7 с, и первые слова в новом зале терялись. Удержание Zoom
+    /// не мешало: 11 переходов 17.12.2026, из них 4 на AirPods (macOS 27.2). Если где-то помешает,
+    /// Zoom застрянет не дольше этого срока: потом микрофон отпускаем.
+    public static let micHold = 5.0
+
     /// Пишем микрофон.
     public private(set) var mic = false
     /// Пишем звук Zoom через tap.
     public private(set) var tap = false
+    /// Когда увидели, что Zoom закрыл ввод, а свой микрофон ещё держим.
+    private var inputLost: Date?
 
     public init() {}
 
     /// Учитывает очередной опрос Zoom; true — что-то открылось или закрылось.
-    public mutating func update(_ zoom: Zoom) -> Bool {
-        let old = self
-        // Zoom закрыл ввод (вышел из встречи, сменил микрофон) — отпускаем свой, чтобы на новый ввод он снова пришёл первым
-        mic = zoom.input
+    public mutating func update(_ zoom: Zoom, at now: Date) -> Bool {
+        let old = (mic, tap)
+        if zoom.input {
+            (mic, inputLost) = (true, nil)
+        } else if mic {
+            // Zoom закрыл ввод и не вернул (отключил звук компьютера) — отпускаем свой, чтобы на новый ввод он снова пришёл первым
+            let lost = inputLost ?? now
+            inputLost = lost
+            if now.timeIntervalSince(lost) >= Self.micHold { (mic, inputLost) = (false, nil) }
+        }
         // tap не закрываем: звук Zoom затихает и при смене устройства, а пересозданный tap оставит в дорожке дыру
         tap = tap || zoom.output
-        return self != old
+        return (mic, tap) != old
     }
 }
