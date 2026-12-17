@@ -16,7 +16,6 @@ final class RecorderController: ObservableObject {
     static let endAfter = 10.0   // секунд без окна встречи и без пункта меню «Выключить звук» — встреча закончилась
     /// NSLog из приложения в `log show` не виден. Смотреть так: log show --last 1h --predicate 'subsystem == "ru.magir.aviacalls"'
     nonisolated static let log = Logger(subsystem: "ru.magir.aviacalls", category: "recorder")
-    static let stallAfter = 20.0 // секунд без звука в дорожке — считаем, что запись встала (смена гарнитуры занимает до 12)
     static let keepAfter = 60.0  // секунд записи, после которых сохраняем встречу, даже если Zoom не отдал ни участников, ни кнопку выхода
     static let speakerMarkTimeout = 300.0 // секунд встречи от трёх человек без метки говорящего — сохраняем снимок окна для разбора
 
@@ -53,6 +52,7 @@ final class RecorderController: ObservableObject {
     enum ModelState: Equatable { case missing, downloading(Double), preparing, ready, failed(String) }
 
     private let reader = ZoomReader()   // трогаем только из фоновой очереди zoomPolling
+    private let zoomAudio = ZoomAudioWatcher()   // тоже
     private let zoomPolling = ZoomPolling()
     private let audio = AudioCapture()
     private let transcriber = Transcriber()
@@ -68,6 +68,7 @@ final class RecorderController: ObservableObject {
     private var lastSnapshot = Date.distantPast
     private var inFlight: Set<String> = []   // URL.meetingKey
     private var audioProblem: String?
+    private var alarm = AudioAlarm()
     private var askedScreenCapture = false
     private var ticks = 0
     private var idleTicks = 0
@@ -296,7 +297,14 @@ final class RecorderController: ObservableObject {
         // меню смотрим только во время встречи: начать запись может лишь окно встречи
         let checkMenu = recording || suppressed
         let reader = self.reader
-        zoomPolling.poll({ reader.poll(checkMenu: checkMenu) }) { [weak self] poll, now in self?.consume(poll, now) }
+        // звук Zoom нужен, только пока пишем: по нему открывается захват (AudioCapture.follow)
+        let zoomAudio = recording ? self.zoomAudio : nil
+        zoomPolling.poll({
+            let audio = zoomAudio?.state()
+            var poll = reader.poll(checkMenu: checkMenu)
+            poll.audio = audio
+            return poll
+        }) { [weak self] poll, now in self?.consume(poll, now) }
     }
 
     private func consume(_ poll: ZoomPoll, _ now: Date) {
@@ -313,11 +321,25 @@ final class RecorderController: ObservableObject {
             if recording { finish(now) }
             return
         }
-        // пишем сразу: пока Zoom дорисовывает окно, первые слова встречи уже звучат
+        // встречу заводим сразу, чтобы таймлайн шёл с появления окна; звук откроется вслед за Zoom (AudioCapture.follow)
         if !recording && !suppressed && poll.snapshot != nil { begin(now) }
         guard recording, var info, let store else { return }
         ticks += 1
         if ticks % 2 == 0 { blink.toggle() }
+        if let zoomAudio = poll.audio {
+            for change in audio.follow(zoomAudio, at: now) {
+                Self.log.notice("\(change, privacy: .public), \(Int(now.timeIntervalSince(info.start))) с от начала записи")
+            }
+        }
+        // смещения дорожек — в meeting.json, как только известны: звук начинается через секунды после окна, и после
+        // падения посреди встречи слова с нулевым смещением встали бы раньше, чем прозвучали
+        let offsets = audio.offsets
+        let known = (offsets.mic ?? info.micOffset, offsets.zoom ?? info.zoomOffset)
+        if known != (info.micOffset, info.zoomOffset) {
+            (info.micOffset, info.zoomOffset) = known
+            self.info = info
+            do { try store.save(info: info) } catch { problem = "Не пишется на диск: \(error.localizedDescription)" }
+        }
         checkAudio(now, info)
         // встреча идёт, но окна не видно: пишем звук дальше, участников прочитаем, когда окно вернётся
         guard let raw = poll.snapshot else {
@@ -408,6 +430,7 @@ final class RecorderController: ObservableObject {
             dumpedNoSpeaker = false
             problem = nil
             audioProblem = nil
+            alarm = AudioAlarm()
             speakers.begin(start: now)   // кадры снимает, только если разрешена запись экрана
             if ScreenGrabber.allowed { screens.begin(dir: store.dir, start: now) } else if !askedScreenCapture {
                 askedScreenCapture = true
@@ -431,7 +454,8 @@ final class RecorderController: ObservableObject {
         // пустое окно до входа во встречу: короткую запись без участников выбрасываем, а не кладём в список.
         // С отладочными снимками оставляем — это материал для фикстуры
         guard confirmed || UserDefaults.standard.bool(forKey: "saveSnapshots") else {
-            NSLog("RecorderController: в окне Zoom не нашлось встречи, запись удалена: %@", store.dir.lastPathComponent)
+            // в системный лог: NSLog там не виден, и пустые записи перед встречами пропадали из разбора
+            Self.log.notice("в окне Zoom не нашлось встречи, запись удалена: \(store.dir.lastPathComponent, privacy: .public)")
             try? FileManager.default.removeItem(at: store.dir)
             (self.store, self.info) = (nil, nil)
             return
@@ -583,19 +607,10 @@ final class RecorderController: ObservableObject {
         try? JSONEncoder().encode(raw).write(to: dir.appendingPathComponent(name + ".json"))
     }
 
-    /// Следит, что обе дорожки действительно пишутся, всю встречу, а не только в начале.
+    /// Следит, что обе дорожки действительно пишутся, всю встречу, а не только в начале; что считать бедой — AudioAlarm.
     private func checkAudio(_ now: Date, _ info: MeetingInfo) {
-        guard now.timeIntervalSince(info.start) > 15 else { return }
-        var issue: String?
-        if !audio.zoomAlive {
-            issue = "Нет звука Zoom: проверь разрешение «Запись системного звука» для AviaCalls"
-        } else if !audio.micAlive {
-            issue = "Микрофон не пишется: проверь разрешение на микрофон для AviaCalls"
-        } else if let idle = audio.zoomIdle(now), idle > Self.stallAfter {
-            issue = "Звук Zoom перестал записываться"
-        } else if let idle = audio.micIdle(now), idle > Self.stallAfter {
-            issue = "Микрофон перестал записываться"
-        }
+        let issue = alarm.check(zoom: audio.zoomTrack(now), mic: audio.micTrack(now),
+                                meeting: confirmed ? now.timeIntervalSince(info.start) : nil)
         guard issue != audioProblem else { return }
         audioProblem = issue
         if let issue {

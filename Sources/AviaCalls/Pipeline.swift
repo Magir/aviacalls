@@ -148,8 +148,9 @@ enum Pipeline {
         let composition = AVMutableComposition()
         for (name, offset) in [("mic", info?.micOffset ?? 0), ("zoom", info?.zoomOffset ?? 0)] {
             let asset = AVURLAsset(url: store.audioURL(name))
+            // пустая дорожка — обычное дело (Zoom не открывал микрофон), а вставка нулевой длины роняет всё сведение
             guard let source = try? await asset.loadTracks(withMediaType: .audio).first,
-                  let duration = try? await asset.load(.duration),
+                  let duration = try? await asset.load(.duration), duration.seconds > 0,
                   let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { continue }
             try track.insertTimeRange(CMTimeRange(start: .zero, duration: duration), of: source,
                                       at: CMTime(seconds: offset, preferredTimescale: 16000))

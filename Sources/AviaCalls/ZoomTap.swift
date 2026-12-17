@@ -1,5 +1,7 @@
 import AVFoundation
+import AviaCallsCore
 import CoreAudio
+import os
 
 /// Забирает звук, который проигрывает Zoom, через Core Audio process tap (macOS 14.4+).
 final class ZoomTap {
@@ -19,8 +21,12 @@ final class ZoomTap {
     func start() {
         queue.sync {
             running = true
-            // сменили устройство вывода (подключили наушники) — агрегат привязан к старому, пересобираем
-            let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.reopen() }
+            // сменили устройство вывода (подключили наушники) — агрегат привязан к старому, пересобираем.
+            // Это мимо CaptureGate: tap встаёт, не дожидаясь звука Zoom, — пишем в лог, чтобы было видно при разборе
+            let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                RecorderController.log.notice("сменилось устройство вывода: пересоздаю tap Zoom")
+                self?.reopen()
+            }
             listener = block
             AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &outputAddress, queue, block)
             reopen()
@@ -108,6 +114,42 @@ final class ZoomTap {
             var bundle = "" as CFString
             return (try? read(id, kAudioProcessPropertyBundleID, &bundle)) != nil && (bundle as String).hasPrefix("us.zoom")
         }
+    }
+}
+
+/// Идёт ли у Zoom свой звук: ввод и вывод его аудиопроцессов. По этому AudioCapture решает, когда открыть захват
+/// (см. CaptureGate). Читаем опросом: слушатель на IsRunningInput/Output не срабатывает (macOS 26.6, проверено
+/// 15.12.2026; так же в developer.apple.com/forums/thread/770348). Трогаем только из фоновой очереди опроса Zoom.
+final class ZoomAudioWatcher {
+    private var bundles: [AudioObjectID: String] = [:]   // bundle ID объекта процесса не меняется: читаем раз на объект
+
+    /// nil — CoreAudio не ответил, состояние неизвестно: гейт тогда остаётся как был, а не закрывает микрофон зря.
+    func state() -> CaptureGate.Zoom? {
+        var addr = address(kAudioHardwarePropertyProcessObjectList)
+        var size: UInt32 = 0
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        guard AudioObjectGetPropertyDataSize(system, &addr, 0, nil, &size) == noErr else { return nil }
+        var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(system, &addr, 0, nil, &size, &ids) == noErr else { return nil }
+        let alive = Set(ids)
+        bundles = bundles.filter { alive.contains($0.key) }
+        var zoom = CaptureGate.Zoom(input: false, output: false)
+        for id in ids where bundle(id)?.hasPrefix("us.zoom") == true {
+            var input: UInt32 = 0, output: UInt32 = 0
+            guard (try? read(id, kAudioProcessPropertyIsRunningInput, &input)) != nil,
+                  (try? read(id, kAudioProcessPropertyIsRunningOutput, &output)) != nil else { return nil }
+            if input != 0 { zoom.input = true }
+            if output != 0 { zoom.output = true }
+        }
+        return zoom
+    }
+
+    private func bundle(_ id: AudioObjectID) -> String? {
+        if let known = bundles[id] { return known }
+        var value = "" as CFString
+        guard (try? read(id, kAudioProcessPropertyBundleID, &value)) != nil else { return nil }   // не вышло — спросим в следующий раз
+        bundles[id] = value as String
+        return value as String
     }
 }
 

@@ -190,4 +190,5 @@ struct ZoomPoll {
     var windowsError: AXError?       // AX не отдал список окон
     var menu: Menu?                  // nil — меню не смотрели
     var windows: String? = nil       // окна Zoom одной строкой, когда окно встречи только что пропало
+    var audio: CaptureGate.Zoom? = nil   // звук самого Zoom; читаем только во время записи
 }
