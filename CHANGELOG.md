@@ -7,6 +7,8 @@
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-17
+
 ### Changed
 
 - Если встреча идёт полминуты, а Zoom так и не включил звук (например, вошли без звука компьютера), приложение предупреждает «Zoom не включил звук» вместо совета проверить разрешение на запись системного звука.
@@ -190,7 +192,8 @@
 - Уведомления о начале и конце записи, готовой расшифровке и сбоях; иконка мигает во время записи и показывает проблему.
 - Установка одной командой через `install.sh`.
 
-[Unreleased]: https://github.com/Magir/aviacalls/compare/v0.12.1...HEAD
+[Unreleased]: https://github.com/Magir/aviacalls/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/Magir/aviacalls/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/Magir/aviacalls/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/Magir/aviacalls/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/Magir/aviacalls/compare/v0.10.0...v0.11.0
